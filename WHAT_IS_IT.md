@@ -44,6 +44,7 @@ The system is built around a FastAPI application (`hypothetical_qa_api.py`) that
 - Swagger documentation via OpenAPI for easy integration
 - Comprehensive parameter validation and error handling
 - Health check endpoints for production monitoring
+- Optional Bearer Token authentication on `POST /process-chunks/` via the `API_TOKEN` environment variable (constant-time comparison with `hmac.compare_digest`; health check `GET /` is always public)
 
 The API uses FastAPI's lifespan context manager for efficient resource management, ensuring optimal performance through proper initialization and cleanup of system resources.
 
@@ -55,6 +56,7 @@ The Hypothetical Questions Answer leverages Ollama for LLM capabilities, providi
 - **Flexible Configuration**: Support for different LLM models via environment variables
 - **Fallback Mechanisms**: Graceful handling of model unavailability with fallback options
 - **Connection Resilience**: Robust error handling for network connectivity issues
+- **External Ollama Support**: All HTTP requests to Ollama forward an `Authorization: Bearer <key>` header when `OLLAMA_API_KEY` is set, enabling secure connections to remote or managed Ollama instances
 
 The system uses template-based prompting with sophisticated prompt engineering to guide LLM behavior, ensuring consistent, high-quality synthetic data generation for RAG.
 
@@ -98,7 +100,7 @@ The Hypothetical Questions Answer implements a multi-layered quality assurance s
 1. **Prompt Engineering System**
    - Specialized prompt templates for different content domains
    - Dynamic prompt formatting with placeholders for content insertion
-   - Support for custom prompt templates via API parameters
+   - Support for custom instructions via the `custom_instructions` API parameter (chunk appended automatically)
    - RAG-optimization standards for generating retrieval-friendly questions
 
 2. **Parallel Processing Engine**
@@ -139,18 +141,19 @@ The Hypothetical Questions Answer implements a multi-layered quality assurance s
 
 The QA Generator is designed for flexible deployment with configuration via environment variables:
 
+- `API_TOKEN`: Optional Bearer token for `POST /process-chunks/` authentication. Leave empty to disable.
 - `OLLAMA_BASE_URL`: Configures the endpoint for LLM services (default: `http://localhost:11434`)
 - `OLLAMA_API_KEY`: Optional API key for authenticated external Ollama instances. Forwarded as `Authorization: Bearer <key>` on every Ollama HTTP request. Only used with the `cpu-external` / `gpu-external` Docker profiles. Leave empty to disable.
-- `LLM_MODEL`: Overrides the default LLM model (default: `qwen2.5:7b-instruct`)
+- `LLM_MODEL`: Overrides the default LLM model (default: `gemma3:4b`)
 - `TEMPERATURE`: Overrides the default sampling temperature (default: `0.2`)
 - `CONTEXT_WINDOW`: Overrides the default LLM context window (default: `16384`)
-- `DEFAULT_MAX_RETRIES`: Configures the default retry behavior for failed generations (default: `3`)
-- `MIN_RETRIES`: Sets the minimum allowed retries for API requests (default: `1`)
-- `MAX_RETRIES_LIMIT`: Sets the maximum allowed retries for API requests (default: `10`)
+- `LLM_MAX_RETRIES`: Configures the default retry behavior for failed generations (default: `3`)
+- `LLM_BASE_DELAY`: Base delay in seconds for exponential backoff between retries (default: `2.0`)
+- `LLM_TIMEOUT`: Timeout in seconds for each LLM request (default: `360`)
 - `N_QA_PAIRS`: Sets the default number of Q&A pairs per chunk (default: `3`)
-- `MAX_WORKERS`: Sets the number of parallel processing threads (default: `4`)
+- `LLM_MAX_WORKERS`: Sets the number of concurrent LLM worker threads (default: `2`)
 
-The system supports both local deployment with Uvicorn and containerized deployment with Docker and docker-compose, with separate profiles for CPU and GPU environments.
+The system supports both local deployment with Uvicorn and containerized deployment with Docker and docker-compose, with separate profiles for CPU, GPU, and external Ollama environments (`cpu`, `gpu`, `cpu-external`, `gpu-external`).
 
 ## Performance Considerations
 
@@ -165,7 +168,7 @@ The system supports both local deployment with Uvicorn and containerized deploym
 
 - **Stateless Architecture**: API design enables horizontal scaling across multiple instances
 - **Resource Awareness**: Dynamic adaptation to available CPU cores and memory
-- **Docker Optimization**: Separate CPU and GPU configurations for different deployment scenarios
+- **Docker Optimization**: Separate CPU, GPU, and external-Ollama profiles for different deployment scenarios
 - **Health Monitoring**: Built-in health checks for production load balancer integration
 
 ### Quality vs Speed Optimization

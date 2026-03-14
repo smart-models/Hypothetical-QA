@@ -22,12 +22,14 @@ The system is designed for scalable deployment in RAG pipelines, vector database
 - **Quality Control System**: Advanced parsing, validation, and quality scoring for generated content
 - **Parallel Processing**: Concurrent chunk processing with configurable worker pools for optimal performance
 - **Production-Ready API**: FastAPI-based REST interface with automatic documentation, validation, and error handling
-- **Docker Support**: Complete containerization with both CPU and GPU deployment options
+- **Docker Support**: Complete containerization with CPU, GPU, and external-Ollama deployment profiles
+- **API Token Authentication**: Optional Bearer token protection for `POST /process-chunks/` via the `API_TOKEN` environment variable
+- **External Ollama Support**: Connect to any existing Ollama instance with optional API key forwarding (`cpu-external` / `gpu-external` profiles)
 - **Comprehensive Testing**: Full test suite with pytest integration for reliability assurance
 - **Flexible Configuration**: Extensive parameter control for model selection, generation settings, and processing options
 - **Retry Mechanisms**: Robust error handling with configurable retry logic for network and generation failures
 - **Detailed Metadata**: Comprehensive processing statistics, quality metrics, and performance analytics
-- **Custom Prompt Support**: Ability to use custom prompt templates for specialized RAG use cases
+- **Custom Prompt Support**: Ability to supply custom instructions for specialized RAG use cases
 
 ## Table of Contents
 
@@ -269,9 +271,13 @@ cd Hypothetical-QA
    ```bash
    # To stop CPU deployment
    docker compose --profile cpu down
-   
+
    # To stop GPU deployment
    docker compose --profile gpu down
+
+   # To stop external-Ollama deployments
+   docker compose --profile cpu-external down
+   docker compose --profile gpu-external down
    ```
 
 3. The API will be available at `http://localhost:8000`.
@@ -337,9 +343,9 @@ If you're using the local installation method with Uvicorn, you **must set up Ol
    ollama serve
    ```
 
-3. **Pull required model** (default: qwen2.5:7b-instruct):
+3. **Pull required model** (default: `gemma3:4b`):
    ```bash
-   ollama pull qwen2.5:7b-instruct
+   ollama pull gemma3:4b
    ```
 
 The QA API will connect to Ollama at `http://localhost:11434` by default. You can change this by setting the `OLLAMA_BASE_URL` environment variable.
@@ -348,15 +354,17 @@ The QA API will connect to Ollama at `http://localhost:11434` by default. You ca
 
 ### API Endpoints
 
-- **POST `/process-chunks/`**  
+- **POST `/process-chunks/`**
   Processes text chunks and generates question-answer pairs.
-  
+
+  **Authentication:** When `API_TOKEN` is set, requests must include `Authorization: Bearer <token>`. Omitting or supplying a wrong token returns HTTP 403. Authentication is disabled when `API_TOKEN` is empty.
+
   **Parameters:**
   - `file`: JSON file containing text chunks to be processed
-  - `llm_model`: LLM model to use for Q&A generation (string, default: "qwen2.5:7b-instruct")
+  - `llm_model`: LLM model to use for Q&A generation (string, default: `"gemma3:4b"`)
   - `temperature`: Controls randomness in LLM output (float, default: 0.2)
   - `context_window`: Maximum context window size for LLM (integer, default: 16384)
-  - `custom_prompt`: Optional custom prompt template for Q&A generation (string, optional)
+  - `custom_instructions`: Optional custom instructions for Q&A generation; the text chunk is appended automatically (string, optional)
   - `n_qa_pairs`: Number of Q&A pairs to generate per chunk (integer, default: 3, range: 1-10)
   - `max_retries`: Maximum retry attempts for failed generations (integer, default: 3, range: 1-10)
   
@@ -391,9 +399,15 @@ curl -X POST "http://localhost:8000/process-chunks/" \
   -H "accept: application/json"
 
 # With custom parameters
-curl -X POST "http://localhost:8000/process-chunks/?llm_model=qwen2.5:7b-instruct&temperature=0.3&n_qa_pairs=5" \
+curl -X POST "http://localhost:8000/process-chunks/?llm_model=gemma3:4b&temperature=0.3&n_qa_pairs=5" \
   -F "file=@document.json" \
   -H "accept: application/json"
+
+# With API token authentication
+curl -X POST "http://localhost:8000/process-chunks/" \
+  -F "file=@document.json" \
+  -H "accept: application/json" \
+  -H "Authorization: Bearer your-token-here"
 ```
 
 **Using Python:**
@@ -430,7 +444,7 @@ try:
     with open(file_path, 'rb') as f:
         files = {'file': (file_path, f, 'application/json')}
         params = {
-            'llm_model': 'qwen2.5:7b-instruct',
+            'llm_model': 'gemma3:4b',
             'temperature': 0.2,
             'n_qa_pairs': 3,
             'max_retries': 2
@@ -488,7 +502,7 @@ A successful Q&A generation returns the following structure:
       "special_chars_only": 0,
       "no_output_generated": 0
     },
-    "llm_model": "qwen2.5:7b-instruct",
+    "llm_model": "gemma3:4b",
     "temperature": 0.2,
     "context_window": 16384,
     "custom_prompt_used": false,
@@ -504,21 +518,25 @@ The QA Generator can be configured through environment variables (for Docker dep
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `API_TOKEN` | Bearer token for `POST /process-chunks/` authentication. Leave empty to disable. | *(disabled)* |
 | `OLLAMA_BASE_URL` | Base URL of the Ollama API server | `http://localhost:11434` |
 | `OLLAMA_API_KEY` | API key for authenticated external Ollama instances (`cpu-external` / `gpu-external` profiles). Forwarded as `Authorization: Bearer <key>` to Ollama. Leave empty if not required. | *(disabled)* |
-| `LLM_MODEL` | Default LLM model used for Q&A generation | `qwen2.5:7b-instruct` |
+| `LLM_MODEL` | Default LLM model used for Q&A generation | `gemma3:4b` |
 | `TEMPERATURE` | Default sampling temperature for the LLM | `0.2` |
 | `CONTEXT_WINDOW` | Maximum token window supplied to the LLM | `16384` |
-| `DEFAULT_MAX_RETRIES` | Default maximum retry attempts for failed generations | `3` |
+| `LLM_MAX_RETRIES` | Default maximum retry attempts for failed generations | `3` |
+| `LLM_BASE_DELAY` | Base delay in seconds for exponential backoff between retries | `2.0` |
+| `LLM_TIMEOUT` | Timeout in seconds for each LLM request | `360` |
 | `N_QA_PAIRS` | Default number of Q&A pairs to generate per chunk | `3` |
-| `MIN_RETRIES` | Minimum allowed retry attempts | `1` |
-| `MAX_RETRIES_LIMIT` | Maximum allowed retry attempts | `10` |
-| `MAX_WORKERS` | Number of worker threads for parallel processing | `4` |
+| `LLM_MAX_WORKERS` | Number of concurrent LLM worker threads | `2` |
+| `OLLAMA_NUM_THREAD` | CPU threads used by Ollama for inference | `8` |
+| `OLLAMA_NUM_GPU` | GPU layers offloaded to the GPU (99 = all) | `99` |
+| `OLLAMA_NUM_PREDICT` | Max output tokens per LLM generation | `4096` |
 | `LOG_LEVEL` | Logging verbosity level | `INFO` |
 
 ## Custom Prompt Templates
 
-The QA Generator allows you to customize the Q&A generation behavior by providing your own prompt template through the `custom_prompt` parameter. This gives you fine-grained control over how the LLM generates questions and answers.
+The QA Generator allows you to customize the Q&A generation behavior by providing your own instructions through the `custom_instructions` parameter. The text chunk is automatically appended, so you only need to describe how the LLM should generate questions and answers.
 
 ### Default Prompt Template
 
@@ -625,11 +643,9 @@ TEXT TO ANALYZE:
 """
 ```
 
-### Important Note When Creating Custom Prompts
+### Using Custom Instructions
 
-When creating your own custom prompt template, you **must** include the placeholders `{num_pairs}` and `{chunk}` as shown above. These placeholders will be replaced with the actual number of Q&A pairs requested and the text content to be processed.
-
-Failure to include the proper placeholder format will cause the Q&A generation process to fail.
+Pass your instructions as the `custom_instructions` parameter. The system automatically appends the text chunk to be processed — you do not need to include a `{chunk}` placeholder. The `{num_pairs}` placeholder is still supported if you want to reference the requested number of Q&A pairs in your instructions.
 
 ## Testing
 
@@ -654,10 +670,12 @@ The test suite includes:
 
 - **Core Functionality Tests**: Basic Q&A generation workflow validation
 - **Input Validation Tests**: Parameter validation and error handling
-- **Feature Tests**: Custom prompt support and configuration options
+- **Feature Tests**: Custom instructions support and configuration options
 - **Quality Assurance Tests**: Q&A format validation and quality scoring
 - **Health Check Tests**: API health and service status validation
 - **Metadata Tests**: Processing metadata accuracy and completeness
+- **Authentication Tests**: Bearer token enforcement, bypass on empty `API_TOKEN`, and health check exemption
+- **Ollama API Key Tests**: Header injection at all Ollama call sites, correct omission when key is unset
 
 For detailed testing information, see the [test documentation](test/README.md).
 

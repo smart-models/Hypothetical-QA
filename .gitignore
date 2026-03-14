@@ -71,3 +71,10 @@ response_*.json
 *.temp
 *.bak
 *.backup
+
+# Claude AI
+.claude/
+claude-*
+
+# Documentation
+docs/

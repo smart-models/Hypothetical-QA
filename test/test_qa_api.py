@@ -158,26 +158,47 @@ def test_health_check_endpoint(client):
 
 
 @pytest.mark.unit
-def test_invalid_json_file_handling(client):
+def test_missing_chunks_key_returns_empty_result(client):
     """
-    Test graceful handling of invalid JSON files.
+    Test that a valid JSON file without a 'chunks' key returns 200 with an empty chunks list.
 
-    Ensures the API properly handles malformed input files
-    without crashing.
+    The API falls back to data.get("chunks", []) when the key is absent,
+    so it should succeed and return no output chunks.
     """
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-        f.write('{"invalid": "json"}')
+        f.write('{"not_chunks": []}')
         temp_path = f.name
 
     try:
         with open(temp_path, "rb") as f:
             response = client.post(
                 "/process-chunks/",
-                files={"file": ("invalid.json", f, "application/json")},
+                files={"file": ("no_chunks.json", f, "application/json")},
             )
 
-        # Should handle gracefully, not necessarily fail
-        assert response.status_code in [200, 422]
+        assert response.status_code == 200
+        assert response.json()["chunks"] == []
+    finally:
+        os.unlink(temp_path)
+
+
+@pytest.mark.unit
+def test_malformed_json_file_returns_400(client):
+    """
+    Test that a file with syntactically invalid JSON returns HTTP 400.
+    """
+    with tempfile.NamedTemporaryFile(mode="wb", suffix=".json", delete=False) as f:
+        f.write(b"{this is not json}")
+        temp_path = f.name
+
+    try:
+        with open(temp_path, "rb") as f:
+            response = client.post(
+                "/process-chunks/",
+                files={"file": ("bad.json", f, "application/json")},
+            )
+
+        assert response.status_code == 400
     finally:
         os.unlink(temp_path)
 
@@ -542,56 +563,56 @@ def test_performance_with_small_dataset(client):
 @pytest.mark.unit
 def test_network_retries_independent_from_max_retries():
     """
-    Verifica che network_retries sia separato da max_qa_attempts.
+    Verify that network_retries is independent from max_qa_attempts.
 
-    Bug: in precedenza entrambi usavano lo stesso parametro max_retries,
-    producendo fino a max_retries^2 chiamate HTTP per chunk (O(n^2)).
-    Fix: network_retries usa settings.llm_max_retries (livello sistema),
-    max_qa_attempts usa il parametro utente max_retries.
+    Bug: previously both used the same max_retries parameter, producing
+    up to max_retries^2 HTTP calls per chunk (O(n^2) behaviour).
+    Fix: network_retries uses settings.llm_max_retries (system level),
+    max_qa_attempts uses the user-supplied max_retries parameter.
     """
     from hypothetical_qa_api import ProcessChunksInput, get_settings
 
     settings = get_settings()
-    # llm_max_retries è un parametro di sistema, non dipende dall'API
+    # llm_max_retries is a system-level parameter, independent of the API
     assert settings.llm_max_retries >= 1
 
-    # Il parametro API max_retries è indipendente da llm_max_retries
+    # The API max_retries parameter is independent from llm_max_retries
     data = ProcessChunksInput(max_retries=1)
     assert data.max_retries == 1
-    # I due valori sono separati: il sistema può avere llm_max_retries diverso
-    # dal parametro utente, eliminando il comportamento quadratico
+    # The two values are separate: the system may have a different
+    # llm_max_retries from the user parameter, eliminating O(n^2) behaviour
     assert hasattr(settings, "llm_max_retries")
 
 
 @pytest.mark.unit
 def test_generate_qa_uses_system_network_retries():
     """
-    Verifica che il sorgente di generate_qa_from_chunk non assegni
-    network_retries dal parametro max_retries dell'utente.
+    Verify that generate_qa_from_chunk does not assign network_retries
+    from the user-supplied max_retries parameter.
     """
     import inspect
     import hypothetical_qa_api
 
     source = inspect.getsource(hypothetical_qa_api.generate_qa_from_chunk)
-    # Il fix corretto: network_retries = settings.llm_max_retries
+    # The correct fix: network_retries = settings.llm_max_retries
     assert "network_retries = settings.llm_max_retries" in source, (
-        "network_retries deve usare settings.llm_max_retries, non max_retries, "
-        "per evitare il comportamento quadratico O(max_retries^2)"
+        "network_retries must use settings.llm_max_retries, not max_retries, "
+        "to avoid the O(max_retries^2) quadratic behaviour"
     )
-    # Non deve più contenere il pattern buggy con 'or'
+    # Must no longer contain the buggy pattern using max_retries directly
     assert "network_retries = max_retries" not in source, (
-        "network_retries non deve più essere assegnato da max_retries utente"
+        "network_retries must not be assigned from the user max_retries parameter"
     )
 
 
 @pytest.mark.unit
 def test_empty_llm_model_rejected_by_pydantic():
     """
-    llm_model='' deve essere rifiutato da Pydantic con ValidationError.
+    Verify that llm_model='' is rejected by Pydantic with a ValidationError.
 
-    Bug: senza min_length=1, una stringa vuota superava la validazione e
-    veniva silenziosamente sostituita da `llm_model or settings.llm_model`,
-    rendendo impossibile rilevare la misconfiguration.
+    Bug: without min_length=1, an empty string passed validation and was
+    silently replaced by `llm_model or settings.llm_model`, making it
+    impossible to detect the misconfiguration.
     """
     from pydantic import ValidationError
     from hypothetical_qa_api import ProcessChunksInput
@@ -603,93 +624,92 @@ def test_empty_llm_model_rejected_by_pydantic():
 @pytest.mark.unit
 def test_context_window_uses_is_not_none_pattern():
     """
-    context_window_to_use deve usare 'is not None', non 'or'.
+    Verify that context_window_to_use uses 'is not None', not 'or'.
 
-    Verifica che il valore fornito dall'utente non venga sovrascritto
-    dal default tramite falsy check ('or'). Il pattern corretto è
-    coerente con quello già usato per 'temperature'.
+    Ensures the user-supplied value is not overwritten by the default via
+    a falsy check ('or'). The correct pattern is consistent with how
+    'temperature' is already handled.
     """
     from hypothetical_qa_api import ProcessChunksInput
 
     data = ProcessChunksInput(context_window=512)
     assert data.context_window == 512
 
-    # Verifica che il pattern is not None sia nel sorgente
+    # Verify the 'is not None' pattern is present in the source
     import inspect
     import hypothetical_qa_api
 
     source = inspect.getsource(hypothetical_qa_api.process_chunks)
     assert "context_window is not None" in source, (
-        "context_window_to_use deve usare il pattern 'is not None' "
-        "per coerenza con temperature e per robustezza"
+        "context_window_to_use must use the 'is not None' pattern "
+        "for consistency with temperature and for correctness"
     )
 
 
 @pytest.mark.unit
 def test_futures_consumed_with_as_completed():
     """
-    Verifica che il codice usi as_completed per consumare i futures.
+    Verify that the code uses as_completed to consume futures.
 
-    Bug: iterare `tqdm(futures)` scorre le chiavi del dict nell'ordine
-    di inserimento. `.result()` blocca su ogni future indipendentemente
-    da quali sono già completati, collassando la parallelizzazione a
-    sequenziale nel caso peggiore (chunk lento in prima posizione).
-    Fix: usare as_completed() che restituisce i futures nell'ordine di
-    completamento effettivo.
+    Bug: iterating over `tqdm(futures)` walks dict keys in insertion order.
+    Calling `.result()` blocks on each future regardless of which ones have
+    already finished, collapsing parallelism to sequential in the worst case
+    (slow chunk in the first position).
+    Fix: use as_completed(), which yields futures in actual completion order.
     """
     import inspect
     import hypothetical_qa_api
 
     source = inspect.getsource(hypothetical_qa_api)
     assert "as_completed" in source, (
-        "Il modulo deve importare e usare concurrent.futures.as_completed "
-        "per consumare i futures in ordine di completamento"
+        "The module must import and use concurrent.futures.as_completed "
+        "to consume futures in completion order"
     )
     assert "as_completed(futures)" in source, (
-        "Il loop sui futures deve usare as_completed(futures), "
-        "non iterare direttamente il dict"
+        "The futures loop must use as_completed(futures), "
+        "not iterate over the dict directly"
     )
 
 
 @pytest.mark.unit
 def test_upload_size_check_streaming_pattern():
     """
-    Verifica che il sorgente usi lettura in streaming per il check 50MB.
+    Verify that the source uses streaming reads for the 50 MB size check.
 
-    Bug: `content = await file.read()` caricava l'intero file in RAM
-    prima di controllarne la dimensione, permettendo upload >50MB di
-    causare OOM prima del reject.
-    Fix: lettura a chunk con accumulo della dimensione durante la lettura.
+    Bug: `content = await file.read()` loaded the entire file into RAM
+    before checking its size, allowing uploads larger than 50 MB to cause
+    OOM errors before being rejected.
+    Fix: read in chunks and accumulate the total size incrementally.
     """
     import inspect
     import hypothetical_qa_api
 
     source = inspect.getsource(hypothetical_qa_api.process_chunks)
-    # Il fix usa file.read(chunk_size) in un loop, NON una read monolitica senza argomenti
-    # La read monolitica è `await file.read()` (senza argomenti di dimensione)
-    # Il pattern streaming ha `await file.read(` seguito da un valore intero
+    # The fix reads with file.read(chunk_size) in a loop, NOT a bare read()
+    # A bare monolithic read is `await file.read()` (no size argument)
+    # The streaming pattern uses `await file.read(` followed by an integer
     assert "await file.read()" not in source, (
-        "Il codice NON deve usare await file.read() senza argomenti: "
-        "carica l'intero file in RAM prima del check dimensione (DoS vettore). "
-        "Deve leggere in chunks con await file.read(N)."
+        "The code must NOT use await file.read() without arguments: "
+        "it loads the entire file into RAM before the size check (DoS vector). "
+        "Use await file.read(N) inside a loop instead."
     )
-    # La costante 50MB deve essere presente
+    # The 50 MB constant must be present in the source
     assert "50 * 1024 * 1024" in source, (
-        "Il limite di 50MB deve essere esplicito nel sorgente"
+        "The 50 MB limit must be explicit in the source"
     )
-    # Deve esserci un while True o for loop per la lettura progressiva
+    # There must be a while True loop or a named chunk-size constant
     assert "while True:" in source or "_READ_CHUNK_SIZE" in source, (
-        "Il codice deve leggere in loop (while True) o con una costante "
-        "di dimensione chunk definita nel sorgente"
+        "The code must read in a loop (while True) or use a named "
+        "chunk-size constant defined in the source"
     )
 
 
 @pytest.mark.unit
 def test_oversized_file_rejected_with_413(client):
     """
-    Un file che supera 50MB deve essere rifiutato con HTTP 413.
+    Verify that a file exceeding 50 MB is rejected with HTTP 413.
     """
-    # Costruiamo un body JSON minimale ma oltre la soglia di 50MB.
+    # Build a minimal JSON body that exceeds the 50 MB threshold.
     padding = b"x" * (50 * 1024 * 1024 + 100)
     oversized_content = b'{"chunks": [{"text": "' + padding + b'", "id": 1, "token_count": 1}]}'
 
@@ -698,7 +718,7 @@ def test_oversized_file_rejected_with_413(client):
         files={"file": ("big.json", io.BytesIO(oversized_content), "application/json")},
     )
     assert response.status_code == 413, (
-        f"Upload >50MB deve restituire 413, ma ha restituito {response.status_code}"
+        f"Upload >50 MB must return 413, but returned {response.status_code}"
     )
 
 
@@ -905,3 +925,49 @@ class TestOllamaApiKey:
                 headers = kwargs.get("headers", {})
                 assert headers.get("Authorization") == "Bearer testkey"
                 assert headers.get("Content-Type") == "application/json"
+
+    def test_check_ollama_model_sends_auth_header(self):
+        """check_ollama_model forwards Authorization header when key is set."""
+        from hypothetical_qa_api import check_ollama_model
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            s = mock_settings.return_value
+            s.ollama_api_key = "modelkey"
+            s.ollama_base_url = "http://test:11434"
+            with patch("requests.get") as mock_get:
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.json.return_value = {"models": [{"name": "gemma3:4b"}]}
+                mock_get.return_value = mock_response
+
+                check_ollama_model("gemma3:4b")
+
+                _, kwargs = mock_get.call_args
+                headers = kwargs.get("headers", {})
+                assert headers.get("Authorization") == "Bearer modelkey"
+
+    def test_pull_ollama_model_sends_auth_header(self):
+        """pull_ollama_model forwards Authorization header when key is set."""
+        from hypothetical_qa_api import pull_ollama_model
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            s = mock_settings.return_value
+            s.ollama_api_key = "pullkey"
+            s.ollama_base_url = "http://test:11434"
+            s.llm_timeout = 10
+            with patch("requests.post") as mock_post:
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.json.return_value = {"status": "success"}
+                mock_response.iter_lines.return_value = iter(
+                    [b'{"status": "success"}']
+                )
+                mock_post.return_value = mock_response
+
+                pull_ollama_model("gemma3:4b")
+
+                _, kwargs = mock_post.call_args
+                headers = kwargs.get("headers", {})
+                assert headers.get("Authorization") == "Bearer pullkey"

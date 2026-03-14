@@ -22,16 +22,16 @@ import hmac
 
 
 def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
-    """Parse e valida il parametro chunk_metadata_json.
-    
+    """Parse and validate the chunk_metadata_json parameter.
+
     Args:
-        metadata_json: Stringa JSON contenente i metadati personalizzati
-        
+        metadata_json: JSON string containing custom metadata.
+
     Returns:
-        Dati deserializzati se valido, None se non fornito
-        
+        Deserialized data if valid, None if not provided.
+
     Raises:
-        HTTPException: Se il JSON non è valido
+        HTTPException: If the JSON is invalid.
     """
     if not metadata_json:
         return None
@@ -45,7 +45,7 @@ def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
         )
 
 
-# Configurazione Settings
+# Application settings
 class Settings(BaseSettings):
     # Ollama settings
     ollama_base_url: str = "http://localhost:11434"
@@ -334,6 +334,10 @@ async def lifespan(app: FastAPI):
     and cleans up resources on shutdown.
     """
     logger.info("QA API starting up...")
+    if API_TOKEN:
+        logger.info("API authentication: enabled (Bearer token required on POST /process-chunks/)")
+    else:
+        logger.info("API authentication: disabled (API_TOKEN not set)")
 
     # First check if the Ollama server is reachable at all
     # Check server with verbose logging (this is only done once at startup)
@@ -815,7 +819,7 @@ def generate_corrective_qa(
     settings = get_settings()
     api_url = settings.ollama_api_generate_url
 
-    # Feedback specifici per ogni caso
+    # Specific feedback messages for each correction case
     feedback_messages = {
         "missing_question": (
             "FOCUS SPECIFICALLY ON CREATING A HIGH-QUALITY QUESTION with its corresponding answer. "
@@ -831,7 +835,7 @@ def generate_corrective_qa(
         ),
     }
 
-    # Usa sempre il prompt principale con feedback specifico
+    # Always use the main prompt with specific feedback appended
     # Build corrective instructions by appending feedback to the base instructions
     corrective_instructions = DEFAULT_INSTRUCTIONS + f"\n\n{feedback_messages[correction_type]}"
     corrective_prompt = build_prompt(chunk, num_pairs=1, instructions=corrective_instructions)
@@ -850,7 +854,7 @@ def generate_corrective_qa(
         "stream": False,
     }
 
-    # Retry logic con backoff esponenziale
+    # Retry loop with exponential backoff
     timeout = settings.llm_timeout
     base_delay = settings.llm_base_delay
     for retry_count in range(max_retries):
@@ -863,13 +867,13 @@ def generate_corrective_qa(
             full_response = response_json.get("response", "").strip()
 
             if full_response:
-                # Parse la risposta per estrarre Q e A
+                # Parse the response to extract Q and A pairs
                 qa_result, metrics = parse_and_validate_qa(
                     full_response, expected_pairs=1, chunk_id=chunk_id
                 )
 
                 if metrics["parsing_successful"] and metrics["pairs_found"] == 1:
-                    # Estrai domanda e risposta
+                    # Extract the question and answer from the parsed result
                     pairs = qa_result.strip().split("\n")
                     if len(pairs) >= 2:
                         # Using word boundary (\b) to prevent cutting off first letters of words like 'Alice'
@@ -887,7 +891,7 @@ def generate_corrective_qa(
                 )
                 return "", ""
 
-            # Exponential backoff con jitter
+            # Exponential backoff with jitter
             delay = base_delay * (2**retry_count) + random.uniform(0, 1)
             time.sleep(delay)
 
@@ -1201,7 +1205,7 @@ async def process_chunks(
             llm_model_to_use, fallback_model=settings.llm_model
         )
 
-        # NUOVO: Initialize quality issues tracking
+        # Initialize quality issues tracking
         quality_issues = {
             "empty_chunks": 0,
             "short_chunks": 0,
@@ -1210,7 +1214,7 @@ async def process_chunks(
             "no_output_generated": 0,
         }
 
-        # NUOVO: Analyze chunks for quality issues
+        # Analyze chunks for quality issues
         for chunk in chunks:
             chunk_text = chunk.get("text", "").strip()
 
@@ -1247,7 +1251,7 @@ async def process_chunks(
                 try:
                     qa_result, metrics = future.result()
 
-                    # NUOVO: Track no output issues
+                    # Track no-output issues
                     if not qa_result or not qa_result.strip():
                         quality_issues["no_output_generated"] += 1
 
@@ -1264,7 +1268,7 @@ async def process_chunks(
                         f"Error processing chunk {chunk_info.get('id', -1)}: {e}"
                     )
 
-                    # NUOVO: Track processing failures
+                    # Track processing failures
                     quality_issues["no_output_generated"] += 1
 
                     results.append(
@@ -1388,7 +1392,7 @@ async def process_chunks(
         )
         failed_parses = len(results) - total_successful_parses
 
-        # NUOVO: Quality score onesto
+        # Calculate an honest quality score reflecting real processing results
         average_quality_score = calculate_honest_quality_score(
             chunks, results, quality_issues
         )

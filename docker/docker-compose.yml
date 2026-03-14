@@ -2,9 +2,12 @@ name: Hypothetical-QA
 
 services:
   # 1. Define a base service configuration
+  #    Not started directly — used only as extends target by cpu/gpu/cpu-external/gpu-external.
   base-service:
+    profiles:
+      - __base__          # dummy profile: never matched by normal `docker compose --profile X up`
     build:
-      context: .. 
+      context: ..
       dockerfile: docker/dockerfile
     image: hypothetical-qa:latest
     restart: unless-stopped
@@ -16,12 +19,11 @@ services:
 
       # Core environment variables
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      
+
       # Performance settings
       - PYTHONUNBUFFERED=1
-      
+
       # Cache and Threading Optimizations
-      - MODEL_CACHE_TIMEOUT=${MODEL_CACHE_TIMEOUT:-3600}
       - OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
       - MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
     healthcheck:
@@ -43,11 +45,12 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-cpu:11434}
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-cpu:11434}
     depends_on:
       - ollama-cpu
 
   # CPU service — external Ollama (no bundled Ollama container started)
+  # REQUIRED: set OLLAMA_BASE_URL in docker/.env (e.g. http://192.168.1.10:11434)
   cpu-external:
     extends:
       service: base-service
@@ -57,20 +60,20 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://OLLAMA_BASE_URL_NOT_SET_IN_DOCKER_ENV}
       - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
 
   # 3. Define the GPU service extending the base
   gpu:
     extends:
       service: base-service
-    container_name: gpu 
+    container_name: gpu
     profiles:
       - gpu
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-gpu:11434}
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-gpu:11434}
     deploy:
       resources:
         reservations:
@@ -80,8 +83,9 @@ services:
               capabilities: [ compute, utility ]
     depends_on:
       - ollama-gpu
-  
+
   # GPU service — external Ollama (no bundled Ollama container started)
+  # REQUIRED: set OLLAMA_BASE_URL in docker/.env (e.g. http://192.168.1.10:11434)
   gpu-external:
     extends:
       service: base-service
@@ -91,7 +95,7 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://OLLAMA_BASE_URL_NOT_SET_IN_DOCKER_ENV}
       - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
     deploy:
       resources:
@@ -136,7 +140,7 @@ services:
       - qa_ollama_models:/root/.ollama
       - qa_ollama_cache:/tmp/ollama_cache
     ports:
-      - "11434:11434"
+      - "${OLLAMA_PORT:-11434}:11434"
     networks:
       - qa-net
 
@@ -181,14 +185,14 @@ services:
       - qa_ollama_models:/root/.ollama
       - qa_ollama_cache:/tmp/ollama_cache
     ports:
-      - "11434:11434"
+      - "${OLLAMA_PORT:-11434}:11434"
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: 1
-              capabilities: [ gpu ]
+              capabilities: [ compute, utility ]
     networks:
       - qa-net
 
