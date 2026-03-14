@@ -217,6 +217,7 @@ class ProcessChunksInput(BaseModel):
     llm_model: Optional[str] = Field(
         default=_default_settings.llm_model,
         description="LLM model to use for summarization",
+        min_length=1,
     )
     temperature: Optional[float] = Field(
         default=_default_settings.temperature,
@@ -1127,7 +1128,11 @@ async def process_chunks(
             if input_data.temperature is not None
             else settings.temperature
         )
-        context_window_to_use = input_data.context_window or settings.context_window
+        context_window_to_use = (
+            input_data.context_window
+            if input_data.context_window is not None
+            else settings.context_window
+        )
         custom_instructions = input_data.custom_instructions
         n_qa_pairs = input_data.n_qa_pairs
         max_retries = input_data.max_retries

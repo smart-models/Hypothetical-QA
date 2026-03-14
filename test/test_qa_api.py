@@ -581,3 +581,43 @@ def test_generate_qa_uses_system_network_retries():
         "network_retries non deve più essere assegnato da max_retries utente"
     )
 
+
+@pytest.mark.unit
+def test_empty_llm_model_rejected_by_pydantic():
+    """
+    llm_model='' deve essere rifiutato da Pydantic con ValidationError.
+
+    Bug: senza min_length=1, una stringa vuota superava la validazione e
+    veniva silenziosamente sostituita da `llm_model or settings.llm_model`,
+    rendendo impossibile rilevare la misconfiguration.
+    """
+    from pydantic import ValidationError
+    from hypothetical_qa_api import ProcessChunksInput
+
+    with pytest.raises(ValidationError):
+        ProcessChunksInput(llm_model="")
+
+
+@pytest.mark.unit
+def test_context_window_uses_is_not_none_pattern():
+    """
+    context_window_to_use deve usare 'is not None', non 'or'.
+
+    Verifica che il valore fornito dall'utente non venga sovrascritto
+    dal default tramite falsy check ('or'). Il pattern corretto è
+    coerente con quello già usato per 'temperature'.
+    """
+    from hypothetical_qa_api import ProcessChunksInput
+
+    data = ProcessChunksInput(context_window=512)
+    assert data.context_window == 512
+
+    # Verifica che il pattern is not None sia nel sorgente
+    import inspect
+    import hypothetical_qa_api
+
+    source = inspect.getsource(hypothetical_qa_api.process_chunks)
+    assert "context_window is not None" in source, (
+        "context_window_to_use deve usare il pattern 'is not None' "
+        "per coerenza con temperature e per robustezza"
+    )
