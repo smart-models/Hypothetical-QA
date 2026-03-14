@@ -20,20 +20,9 @@ The intelligent approach has several advantages:
 
 The system's core strength lies in its specialized prompting strategies that adapt to different content types. Rather than applying a one-size-fits-all approach, it analyzes content characteristics and applies domain-specific question generation techniques to create a robust synthetic dataset for RAG:
 
-- **NARRATIVE/LITERARY**: Focuses on plot development, character arcs, themes, symbolism, narrative techniques, and underlying messages.
-- **SCIENTIFIC/TECHNICAL**: Emphasizes methodology, hypotheses, findings, limitations, applications, and technical terminology.
-- **ECONOMIC/BUSINESS**: Targets financial metrics, market trends, competitive strategies, business models, and strategic frameworks.
-- **POLITICAL/POLICY**: Addresses legislation, political positions, policy impacts, and governance implications.
-- **HISTORICAL**: Covers chronology, causation, historical context, key figures, and long-term consequences.
-- **MEDICAL/HEALTH**: Focuses on symptoms, diagnoses, treatment protocols, patient outcomes, and clinical trials.
-- **LEGAL/REGULATORY**: Examines precedents, statutory interpretation, compliance, and case law.
-- **TECHNOLOGICAL/IT**: Emphasizes system architecture, algorithms, performance metrics, security, and scalability.
-- **ENVIRONMENTAL/CLIMATE**: Addresses ecological impacts, sustainability, climate data, and policy recommendations.
-- **PHILOSOPHICAL/ETHICAL**: Explores arguments, logical structures, ethical frameworks, and thought experiments.
-- **JOURNALISTIC/NEWS**: Focuses on the 5W1H, sources, potential biases, and societal impact.
-- **BIOGRAPHICAL**: Covers life events, achievements, challenges, historical context, and legacy.
-- **INSTRUCTIONAL/HOW-TO**: Targets step sequences, prerequisites, common pitfalls, and safety considerations.
-- **MARKETING/ADVERTISING**: Analyzes target audience, value propositions, persuasion techniques, and brand messaging.
+- **Content-Aware Processing**: The system adapts questions to the domain and content type of the text, generating retrieval-optimized questions that test understanding rather than simple recall
+- **Intelligent Question Types**: Prioritizes "why" and "how" questions over simple "what" questions, focusing on conceptual understanding, analytical thinking, and practical applications
+- **Quality-Focused Generation**: Each question must test a distinct concept with no redundancy, and answers must be self-contained, accurate, and include specific details from the text
 
 ## Technical Architecture
 
@@ -142,16 +131,16 @@ The Hypothetical Questions Answer implements a multi-layered quality assurance s
 The QA Generator is designed for flexible deployment with configuration via environment variables:
 
 - `API_TOKEN`: Optional Bearer token for `POST /process-chunks/` authentication. Leave empty to disable.
-- `OLLAMA_BASE_URL`: Configures the endpoint for LLM services (default: `http://localhost:11434`)
-- `OLLAMA_API_KEY`: Optional API key for authenticated external Ollama instances. Forwarded as `Authorization: Bearer <key>` on every Ollama HTTP request. Only used with the `cpu-external` / `gpu-external` Docker profiles. Leave empty to disable.
-- `LLM_MODEL`: Overrides the default LLM model (default: `gemma3:4b`)
-- `TEMPERATURE`: Overrides the default sampling temperature (default: `0.2`)
-- `CONTEXT_WINDOW`: Overrides the default LLM context window (default: `16384`)
-- `LLM_MAX_RETRIES`: Configures the default retry behavior for failed generations (default: `3`)
-- `LLM_BASE_DELAY`: Base delay in seconds for exponential backoff between retries (default: `2.0`)
-- `LLM_TIMEOUT`: Timeout in seconds for each LLM request (default: `360`)
-- `N_QA_PAIRS`: Sets the default number of Q&A pairs per chunk (default: `3`)
-- `LLM_MAX_WORKERS`: Sets the number of concurrent LLM worker threads (default: `2`)
+- `QA_APP_OLLAMA_BASE_URL`: Configures the endpoint for LLM services (default: `http://localhost:11434`)
+- `QA_APP_OLLAMA_API_KEY`: Optional API key for authenticated external Ollama instances. Forwarded as `Authorization: Bearer <key>` on every Ollama HTTP request. Only used with the `cpu-external` / `gpu-external` Docker profiles. Leave empty to disable.
+- `QA_APP_LLM_MODEL`: Overrides the default LLM model (default: `gemma3:4b`)
+- `QA_APP_TEMPERATURE`: Overrides the default sampling temperature (default: `0.2`)
+- `QA_APP_CONTEXT_WINDOW`: Overrides the default LLM context window (default: `16384`)
+- `QA_APP_LLM_MAX_RETRIES`: Configures the default retry behavior for failed generations (default: `3`)
+- `QA_APP_LLM_BASE_DELAY`: Base delay in seconds for exponential backoff between retries (default: `2.0`)
+- `QA_APP_LLM_TIMEOUT`: Timeout in seconds for each LLM request (default: `360`)
+- `QA_APP_N_QA_PAIRS`: Sets the default number of Q&A pairs per chunk (default: `3`)
+- `QA_APP_LLM_MAX_WORKERS`: Sets the number of concurrent LLM worker threads (default: `2`)
 
 The system supports both local deployment with Uvicorn and containerized deployment with Docker and docker-compose, with separate profiles for CPU, GPU, and external Ollama environments (`cpu`, `gpu`, `cpu-external`, `gpu-external`).
 
