@@ -35,13 +35,13 @@ def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
     """
     if not metadata_json:
         return None
-    
+
     try:
         return json.loads(metadata_json)
     except json.JSONDecodeError as e:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid JSON in chunk_metadata_json parameter: {str(e)}"
+            detail=f"Invalid JSON in chunk_metadata_json parameter: {str(e)}",
         )
 
 
@@ -163,6 +163,7 @@ IMPORTANT: Generate EXACTLY {num_pairs} question-answer pairs (no more, no less)
 </text>
 """
 
+
 def build_prompt(
     chunk: str,
     num_pairs: int,
@@ -186,7 +187,9 @@ def build_prompt(
     prompt_wrapper = wrapper or CHUNK_WRAPPER
     # Use replace instead of str.format() to avoid KeyError/ValueError
     # when chunk text contains { or } characters (e.g. JSON, code snippets)
-    filled_wrapper = prompt_wrapper.replace("{num_pairs}", str(num_pairs)).replace("{chunk}", chunk)
+    filled_wrapper = prompt_wrapper.replace("{num_pairs}", str(num_pairs)).replace(
+        "{chunk}", chunk
+    )
     return instr + filled_wrapper
 
 
@@ -199,7 +202,7 @@ class Chunk(BaseModel):
 
 class QAItem(BaseModel):
     model_config = {"extra": "allow"}
-    
+
     text: str
     id: int
     token_count: int
@@ -335,7 +338,9 @@ async def lifespan(app: FastAPI):
     """
     logger.info("QA API starting up...")
     if API_TOKEN:
-        logger.info("API authentication: enabled (Bearer token required on POST /process-chunks/)")
+        logger.info(
+            "API authentication: enabled (Bearer token required on POST /process-chunks/)"
+        )
     else:
         logger.info("API authentication: disabled (API_TOKEN not set)")
 
@@ -468,14 +473,18 @@ def check_ollama_server_reachable(
     # Try to connect to the root endpoint - Ollama shows "Ollama is running" on root
     try:
         # First try the root endpoint
-        response = requests.get(f"{base_url}", headers=_get_ollama_headers(), timeout=timeout)
+        response = requests.get(
+            f"{base_url}", headers=_get_ollama_headers(), timeout=timeout
+        )
         if response.status_code == 200:
             if verbose:
                 logger.info(f"Ollama server at {base_url} is reachable")
             return True
 
         # If that fails, try the /api/tags endpoint which should exist
-        response = requests.get(f"{base_url}/api/tags", headers=_get_ollama_headers(), timeout=timeout)
+        response = requests.get(
+            f"{base_url}/api/tags", headers=_get_ollama_headers(), timeout=timeout
+        )
         if response.status_code == 200:
             if verbose:
                 logger.info(f"Ollama server at {base_url} is reachable via /api/tags")
@@ -579,7 +588,9 @@ def pull_ollama_model(
 
     try:
         # Always use stream=True for requests to allow processing response in chunks
-        response = requests.post(api_url, json=payload, headers=_get_ollama_headers(), stream=True)
+        response = requests.post(
+            api_url, json=payload, headers=_get_ollama_headers(), stream=True
+        )
         response.raise_for_status()
 
         # If API stream=True, we'll get multiple status updates
@@ -837,8 +848,12 @@ def generate_corrective_qa(
 
     # Always use the main prompt with specific feedback appended
     # Build corrective instructions by appending feedback to the base instructions
-    corrective_instructions = DEFAULT_INSTRUCTIONS + f"\n\n{feedback_messages[correction_type]}"
-    corrective_prompt = build_prompt(chunk, num_pairs=1, instructions=corrective_instructions)
+    corrective_instructions = (
+        DEFAULT_INSTRUCTIONS + f"\n\n{feedback_messages[correction_type]}"
+    )
+    corrective_prompt = build_prompt(
+        chunk, num_pairs=1, instructions=corrective_instructions
+    )
 
     headers = {"Content-Type": "application/json", **_get_ollama_headers()}
     data = {
@@ -1246,7 +1261,9 @@ async def process_chunks(
                 for chunk in chunks
             }
 
-            for future in tqdm(as_completed(futures), total=len(chunks), desc="Generating Q&A"):
+            for future in tqdm(
+                as_completed(futures), total=len(chunks), desc="Generating Q&A"
+            ):
                 chunk_info = futures[future]
                 try:
                     qa_result, metrics = future.result()
@@ -1379,7 +1396,7 @@ async def process_chunks(
                             "token_count": qa_token_count,
                             "id_source": result["id"],
                         }
-                        
+
                         # Merge custom metadata if provided
                         if parsed_metadata:
                             qa_item_data.update(parsed_metadata)
@@ -1407,7 +1424,9 @@ async def process_chunks(
             llm_model=llm_model_to_use,
             temperature=temperature_to_use,
             context_window=context_window_to_use,
-            custom_prompt_used=bool(custom_instructions and custom_instructions.strip()),
+            custom_prompt_used=bool(
+                custom_instructions and custom_instructions.strip()
+            ),
             source=file.filename,
             processing_time=round(end_time - start_time, 2),
         )
