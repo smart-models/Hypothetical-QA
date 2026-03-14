@@ -12,6 +12,7 @@ import tempfile
 
 import pytest
 from fastapi.testclient import TestClient
+from unittest.mock import patch
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -700,3 +701,68 @@ def test_oversized_file_rejected_with_413(client):
     assert response.status_code == 413, (
         f"Upload >50MB deve restituire 413, ma ha restituito {response.status_code}"
     )
+
+
+# =============================================================================
+# AUTHENTICATION TESTS
+# =============================================================================
+
+
+class TestAuthentication:
+    """Tests for Bearer Token authentication on POST /process-chunks/."""
+
+    _CHUNKS_JSON = json.dumps({
+        "chunks": [{"text": "test chunk", "id": 1, "token_count": 3}]
+    }).encode()
+
+    @patch("hypothetical_qa_api.API_TOKEN", "")
+    @patch("hypothetical_qa_api.check_ollama_server_reachable", return_value=False)
+    def test_post_no_token_auth_disabled(self, mock_ollama, client):
+        """When API_TOKEN is empty, POST /process-chunks/ is accessible without a token."""
+        import io
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
+        )
+        assert response.status_code != 403
+
+    @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
+    @patch("hypothetical_qa_api.check_ollama_server_reachable", return_value=False)
+    def test_post_valid_token(self, mock_ollama, client):
+        """When API_TOKEN is set and the correct token is supplied, request passes auth."""
+        import io
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
+            headers={"Authorization": "Bearer supersecret"},
+        )
+        assert response.status_code != 403
+
+    @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
+    def test_post_invalid_token(self, client):
+        """When API_TOKEN is set and a wrong token is supplied, request is rejected with 403."""
+        import io
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
+            headers={"Authorization": "Bearer wrongtoken"},
+        )
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Invalid or missing API token"
+
+    @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
+    def test_post_missing_header_auth_enabled(self, client):
+        """When API_TOKEN is set and no Authorization header is sent, request is rejected with 403."""
+        import io
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
+        )
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Invalid or missing API token"
+
+    @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
+    def test_health_check_always_public(self, client):
+        """GET / is always accessible regardless of API_TOKEN and auth headers."""
+        response = client.get("/")
+        assert response.status_code == 200

@@ -11,11 +11,14 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
 from tqdm import tqdm
 from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from functools import lru_cache
+import os
+import hmac
 
 
 def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
@@ -290,6 +293,20 @@ file_handler.setFormatter(formatter)
 
 # Add the handler to the logger.
 logger.addHandler(file_handler)
+
+# Auth setup.
+API_TOKEN = os.environ.get("API_TOKEN", "").strip()
+_security = HTTPBearer(auto_error=False)
+
+
+async def verify_token(
+    credentials: HTTPAuthorizationCredentials = Depends(_security),
+):
+    """Verify Bearer token if API_TOKEN is configured. No-op when API_TOKEN is unset."""
+    if not API_TOKEN:
+        return  # Auth disabled
+    if credentials is None or not hmac.compare_digest(credentials.credentials, API_TOKEN):
+        raise HTTPException(status_code=403, detail="Invalid or missing API token")
 
 
 @asynccontextmanager
@@ -1070,6 +1087,7 @@ async def process_chunks(
         description="JSON file containing chunks to process",
     ),
     input_data: ProcessChunksInput = Depends(),
+    _auth=Depends(verify_token),
 ):
     """Process chunks from a JSON file and generate Q&A pairs for each chunk.
 
