@@ -11,6 +11,9 @@ services:
     volumes:
       - qa_logs:/app/logs
     environment:
+      # Authentication
+      - API_TOKEN=${API_TOKEN:-}
+
       # Core environment variables
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       
