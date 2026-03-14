@@ -1101,13 +1101,23 @@ async def process_chunks(
                 400, f"Invalid file format: {file.filename}. Only JSON files accepted."
             )
 
-        content = await file.read()
-
-        # Limit file size to 50MB to prevent memory exhaustion
-        if len(content) > 50 * 1024 * 1024:
-            raise HTTPException(
-                413, "File too large. Maximum allowed size is 50MB."
-            )
+        # Read in 64KB chunks: check size progressively to reject oversized
+        # uploads before buffering the entire body into RAM (DoS prevention).
+        _MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+        _READ_CHUNK_SIZE = 65536  # 64 KB per iteration
+        _pieces: list[bytes] = []
+        _total_size = 0
+        while True:
+            _piece = await file.read(_READ_CHUNK_SIZE)
+            if not _piece:
+                break
+            _total_size += len(_piece)
+            if _total_size > _MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    413, "File too large. Maximum allowed size is 50MB."
+                )
+            _pieces.append(_piece)
+        content = b"".join(_pieces)
 
         try:
             data = json.loads(content)

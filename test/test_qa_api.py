@@ -647,3 +647,56 @@ def test_futures_consumed_with_as_completed():
         "Il loop sui futures deve usare as_completed(futures), "
         "non iterare direttamente il dict"
     )
+
+
+@pytest.mark.unit
+def test_upload_size_check_streaming_pattern():
+    """
+    Verifica che il sorgente usi lettura in streaming per il check 50MB.
+
+    Bug: `content = await file.read()` caricava l'intero file in RAM
+    prima di controllarne la dimensione, permettendo upload >50MB di
+    causare OOM prima del reject.
+    Fix: lettura a chunk con accumulo della dimensione durante la lettura.
+    """
+    import inspect
+    import hypothetical_qa_api
+
+    source = inspect.getsource(hypothetical_qa_api.process_chunks)
+    # Il fix usa file.read(chunk_size) in un loop, NON una read monolitica senza argomenti
+    # La read monolitica è `await file.read()` (senza argomenti di dimensione)
+    # Il pattern streaming ha `await file.read(` seguito da un valore intero
+    assert "await file.read()" not in source, (
+        "Il codice NON deve usare await file.read() senza argomenti: "
+        "carica l'intero file in RAM prima del check dimensione (DoS vettore). "
+        "Deve leggere in chunks con await file.read(N)."
+    )
+    # La costante 50MB deve essere presente
+    assert "50 * 1024 * 1024" in source, (
+        "Il limite di 50MB deve essere esplicito nel sorgente"
+    )
+    # Deve esserci un while True o for loop per la lettura progressiva
+    assert "while True:" in source or "_READ_CHUNK_SIZE" in source, (
+        "Il codice deve leggere in loop (while True) o con una costante "
+        "di dimensione chunk definita nel sorgente"
+    )
+
+
+@pytest.mark.unit
+def test_oversized_file_rejected_with_413(client):
+    """
+    Un file che supera 50MB deve essere rifiutato con HTTP 413.
+    """
+    import io
+
+    # Costruiamo un body JSON minimale ma oltre la soglia di 50MB.
+    padding = b"x" * (50 * 1024 * 1024 + 100)
+    oversized_content = b'{"chunks": [{"text": "' + padding + b'", "id": 1, "token_count": 1}]}'
+
+    response = client.post(
+        "/process-chunks/",
+        files={"file": ("big.json", io.BytesIO(oversized_content), "application/json")},
+    )
+    assert response.status_code == 413, (
+        f"Upload >50MB deve restituire 413, ma ha restituito {response.status_code}"
+    )
