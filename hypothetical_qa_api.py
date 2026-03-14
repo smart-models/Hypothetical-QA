@@ -305,7 +305,9 @@ async def verify_token(
     """Verify Bearer token if API_TOKEN is configured. No-op when API_TOKEN is unset."""
     if not API_TOKEN:
         return  # Auth disabled
-    if credentials is None or not hmac.compare_digest(credentials.credentials, API_TOKEN):
+    if credentials is None or not hmac.compare_digest(
+        credentials.credentials.encode(), API_TOKEN.encode()
+    ):
         raise HTTPException(status_code=403, detail="Invalid or missing API token")
 
 

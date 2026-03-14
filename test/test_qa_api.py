@@ -8,6 +8,7 @@ including functionality, validation, error handling, and quality assurance tests
 import json
 import os
 import sys
+import io
 import tempfile
 
 import pytest
@@ -688,8 +689,6 @@ def test_oversized_file_rejected_with_413(client):
     """
     Un file che supera 50MB deve essere rifiutato con HTTP 413.
     """
-    import io
-
     # Costruiamo un body JSON minimale ma oltre la soglia di 50MB.
     padding = b"x" * (50 * 1024 * 1024 + 100)
     oversized_content = b'{"chunks": [{"text": "' + padding + b'", "id": 1, "token_count": 1}]}'
@@ -719,29 +718,26 @@ class TestAuthentication:
     @patch("hypothetical_qa_api.check_ollama_server_reachable", return_value=False)
     def test_post_no_token_auth_disabled(self, mock_ollama, client):
         """When API_TOKEN is empty, POST /process-chunks/ is accessible without a token."""
-        import io
         response = client.post(
             "/process-chunks/",
             files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
         )
-        assert response.status_code != 403
+        assert response.status_code == 503  # auth passed; endpoint reached Ollama check which failed
 
     @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
     @patch("hypothetical_qa_api.check_ollama_server_reachable", return_value=False)
     def test_post_valid_token(self, mock_ollama, client):
         """When API_TOKEN is set and the correct token is supplied, request passes auth."""
-        import io
         response = client.post(
             "/process-chunks/",
             files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
             headers={"Authorization": "Bearer supersecret"},
         )
-        assert response.status_code != 403
+        assert response.status_code == 503  # auth passed; endpoint reached Ollama check which failed
 
     @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
     def test_post_invalid_token(self, client):
         """When API_TOKEN is set and a wrong token is supplied, request is rejected with 403."""
-        import io
         response = client.post(
             "/process-chunks/",
             files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
@@ -753,7 +749,6 @@ class TestAuthentication:
     @patch("hypothetical_qa_api.API_TOKEN", "supersecret")
     def test_post_missing_header_auth_enabled(self, client):
         """When API_TOKEN is set and no Authorization header is sent, request is rejected with 403."""
-        import io
         response = client.post(
             "/process-chunks/",
             files={"file": ("test.json", io.BytesIO(self._CHUNKS_JSON), "application/json")},
