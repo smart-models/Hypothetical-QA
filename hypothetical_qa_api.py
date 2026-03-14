@@ -920,7 +920,9 @@ def generate_qa_from_chunk(
     }
 
     # Retry configuration from settings
-    network_retries = max_retries or settings.llm_max_retries
+    # network_retries uses the system-level setting (independent from user param)
+    # to prevent O(max_retries^2) Ollama calls per chunk.
+    network_retries = settings.llm_max_retries
     base_delay = settings.llm_base_delay
     timeout = settings.llm_timeout
 

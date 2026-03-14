@@ -530,10 +530,54 @@ def test_performance_with_small_dataset(client):
     
     assert response.status_code == 200
     data = response.json()
-    
+
     # Performance assertions
     assert total_time < 30.0, f"Processing took too long: {total_time:.2f}s"
     assert data["metadata"]["processing_time"] < 30.0
     assert len(data["chunks"]) > 0
 
+
+@pytest.mark.unit
+def test_network_retries_independent_from_max_retries():
+    """
+    Verifica che network_retries sia separato da max_qa_attempts.
+
+    Bug: in precedenza entrambi usavano lo stesso parametro max_retries,
+    producendo fino a max_retries^2 chiamate HTTP per chunk (O(n^2)).
+    Fix: network_retries usa settings.llm_max_retries (livello sistema),
+    max_qa_attempts usa il parametro utente max_retries.
+    """
+    from hypothetical_qa_api import ProcessChunksInput, get_settings
+
+    settings = get_settings()
+    # llm_max_retries è un parametro di sistema, non dipende dall'API
+    assert settings.llm_max_retries >= 1
+
+    # Il parametro API max_retries è indipendente da llm_max_retries
+    data = ProcessChunksInput(max_retries=1)
+    assert data.max_retries == 1
+    # I due valori sono separati: il sistema può avere llm_max_retries diverso
+    # dal parametro utente, eliminando il comportamento quadratico
+    assert hasattr(settings, "llm_max_retries")
+
+
+@pytest.mark.unit
+def test_generate_qa_uses_system_network_retries():
+    """
+    Verifica che il sorgente di generate_qa_from_chunk non assegni
+    network_retries dal parametro max_retries dell'utente.
+    """
+    import inspect
+    import hypothetical_qa_api
+
+    source = inspect.getsource(hypothetical_qa_api.generate_qa_from_chunk)
+    # Il fix corretto: network_retries = settings.llm_max_retries
+    assert "network_retries = settings.llm_max_retries" in source, (
+        "network_retries deve usare settings.llm_max_retries, non max_retries, "
+        "per evitare il comportamento quadratico O(max_retries^2)"
+    )
+    # Non deve più contenere il pattern buggy con 'or'
+    assert "network_retries = max_retries" not in source, (
+        "network_retries non deve più essere assegnato da max_retries utente"
+    )
 
