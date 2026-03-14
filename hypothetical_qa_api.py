@@ -6,7 +6,7 @@ import tiktoken
 import random
 import re
 from typing import List, Dict, Optional, Tuple, Any
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings
@@ -1196,7 +1196,7 @@ async def process_chunks(
                 for chunk in chunks
             }
 
-            for future in tqdm(futures, total=len(chunks), desc="Generating Q&A"):
+            for future in tqdm(as_completed(futures), total=len(chunks), desc="Generating Q&A"):
                 chunk_info = futures[future]
                 try:
                     qa_result, metrics = future.result()

@@ -621,3 +621,29 @@ def test_context_window_uses_is_not_none_pattern():
         "context_window_to_use deve usare il pattern 'is not None' "
         "per coerenza con temperature e per robustezza"
     )
+
+
+@pytest.mark.unit
+def test_futures_consumed_with_as_completed():
+    """
+    Verifica che il codice usi as_completed per consumare i futures.
+
+    Bug: iterare `tqdm(futures)` scorre le chiavi del dict nell'ordine
+    di inserimento. `.result()` blocca su ogni future indipendentemente
+    da quali sono già completati, collassando la parallelizzazione a
+    sequenziale nel caso peggiore (chunk lento in prima posizione).
+    Fix: usare as_completed() che restituisce i futures nell'ordine di
+    completamento effettivo.
+    """
+    import inspect
+    import hypothetical_qa_api
+
+    source = inspect.getsource(hypothetical_qa_api)
+    assert "as_completed" in source, (
+        "Il modulo deve importare e usare concurrent.futures.as_completed "
+        "per consumare i futures in ordine di completamento"
+    )
+    assert "as_completed(futures)" in source, (
+        "Il loop sui futures deve usare as_completed(futures), "
+        "non iterare direttamente il dict"
+    )
