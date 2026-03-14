@@ -374,7 +374,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Q&A Generation API",
     description="An API to generate question-answer pairs from text chunks using Ollama.",
-    version="0.5.2",
+    version="1.0.0",
     lifespan=lifespan,
 )
 
