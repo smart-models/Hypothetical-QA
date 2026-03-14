@@ -47,6 +47,19 @@ services:
     depends_on:
       - ollama-cpu
 
+  # CPU service — external Ollama (no bundled Ollama container started)
+  cpu-external:
+    extends:
+      service: base-service
+    container_name: hypothetical-qa-cpu-external
+    profiles:
+      - cpu-external
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
+
   # 3. Define the GPU service extending the base
   gpu:
     extends:
@@ -68,6 +81,26 @@ services:
     depends_on:
       - ollama-gpu
   
+  # GPU service — external Ollama (no bundled Ollama container started)
+  gpu-external:
+    extends:
+      service: base-service
+    container_name: hypothetical-qa-gpu-external
+    profiles:
+      - gpu-external
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
   # 4. Define the OLLAMA CPU service
   ollama-cpu:
     image: ollama/ollama:latest
