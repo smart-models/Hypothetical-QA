@@ -761,3 +761,39 @@ class TestAuthentication:
         """GET / is always accessible regardless of API_TOKEN and auth headers."""
         response = client.get("/")
         assert response.status_code == 200
+
+
+# =============================================================================
+# OLLAMA API KEY TESTS
+# =============================================================================
+
+
+class TestOllamaApiKey:
+    """Tests for _get_ollama_headers() helper."""
+
+    def test_get_ollama_headers_empty_key(self):
+        """Returns empty dict when OLLAMA_API_KEY is not set."""
+        from hypothetical_qa_api import _get_ollama_headers
+        from unittest.mock import patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_api_key = ""
+            assert _get_ollama_headers() == {}
+
+    def test_get_ollama_headers_whitespace_key(self):
+        """Returns empty dict when OLLAMA_API_KEY is whitespace-only."""
+        from hypothetical_qa_api import _get_ollama_headers
+        from unittest.mock import patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_api_key = "   "
+            assert _get_ollama_headers() == {}
+
+    def test_get_ollama_headers_with_key(self):
+        """Returns Authorization Bearer header when OLLAMA_API_KEY is set."""
+        from hypothetical_qa_api import _get_ollama_headers
+        from unittest.mock import patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_api_key = "my-secret-key"
+            assert _get_ollama_headers() == {"Authorization": "Bearer my-secret-key"}

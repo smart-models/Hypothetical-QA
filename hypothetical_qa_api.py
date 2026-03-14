@@ -49,6 +49,7 @@ def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
 class Settings(BaseSettings):
     # Ollama settings
     ollama_base_url: str = "http://localhost:11434"
+    ollama_api_key: str = ""
 
     # Model settings
     llm_model: str = "gemma3:4b"
@@ -108,6 +109,18 @@ def get_settings():
 
     """
     return Settings()
+
+
+def _get_ollama_headers() -> dict:
+    """Return Authorization header for Ollama requests if OLLAMA_API_KEY is set.
+
+    Returns an empty dict when the key is unset, so callers can always do:
+        headers = {"Content-Type": "application/json", **_get_ollama_headers()}
+    """
+    key = get_settings().ollama_api_key.strip()
+    if key:
+        return {"Authorization": f"Bearer {key}"}
+    return {}
 
 
 # Default instructions for QA generation (user-customizable, no {chunk} placeholder needed)
