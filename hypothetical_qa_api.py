@@ -116,6 +116,9 @@ def _get_ollama_headers() -> dict:
 
     Returns an empty dict when the key is unset, so callers can always do:
         headers = {"Content-Type": "application/json", **_get_ollama_headers()}
+
+    NOTE: get_settings() is @lru_cache — the API key is read once at first call
+    and cached for the process lifetime. Restart the server to pick up env var changes.
     """
     key = get_settings().ollama_api_key.strip()
     if key:

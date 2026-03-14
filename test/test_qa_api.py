@@ -873,3 +873,35 @@ class TestOllamaApiKey:
                 headers = kwargs.get("headers", {})
                 assert headers.get("Authorization") == "Bearer testkey"
                 assert headers.get("Content-Type") == "application/json"
+
+    def test_generate_corrective_qa_merges_auth_header(self):
+        """generate_corrective_qa merges Authorization header into requests.post when key is set."""
+        from hypothetical_qa_api import generate_corrective_qa
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            s = mock_settings.return_value
+            s.ollama_api_key = "testkey"
+            s.ollama_api_generate_url = "http://test:11434/api/generate"
+            s.ollama_num_thread = 8
+            s.ollama_num_gpu = 99
+            s.ollama_num_predict = 512
+            s.llm_base_delay = 1.0
+            s.llm_timeout = 10
+            with patch("requests.post") as mock_post:
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.json.return_value = {
+                    "response": "<Q>What is this?</Q><A>A corrective answer.</A>"
+                }
+                mock_post.return_value = mock_response
+
+                generate_corrective_qa(
+                    "test chunk", "gemma3:4b", 0.1, 16384, 1,
+                    correction_type="missing_question", max_retries=1
+                )
+
+                _, kwargs = mock_post.call_args
+                headers = kwargs.get("headers", {})
+                assert headers.get("Authorization") == "Bearer testkey"
+                assert headers.get("Content-Type") == "application/json"
