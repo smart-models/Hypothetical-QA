@@ -99,7 +99,7 @@ services:
           devices:
             - driver: nvidia
               count: 1
-              capabilities: [gpu]
+              capabilities: [ compute, utility ]
 
   # 4. Define the OLLAMA CPU service
   ollama-cpu:
