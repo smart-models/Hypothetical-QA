@@ -276,6 +276,33 @@ cd Hypothetical-QA
 
 3. The API will be available at `http://localhost:8000`.
 
+### Using an external Ollama instance
+
+If you already have Ollama running (local network, cloud VM, managed service, etc.), use the
+`cpu-external` or `gpu-external` profile so the bundled Ollama containers are not started.
+
+Set `OLLAMA_BASE_URL` in `docker/.env`:
+
+    OLLAMA_BASE_URL=http://192.168.1.10:11434
+
+Then start the QA API:
+
+```bash
+cd docker
+
+# CPU (QA API runs on CPU, Ollama is external)
+docker compose --profile cpu-external up -d
+
+# GPU (QA API uses GPU, Ollama is external)
+docker compose --profile gpu-external up -d
+```
+
+If your external Ollama instance requires authentication, also set `OLLAMA_API_KEY` in `docker/.env`:
+
+    OLLAMA_API_KEY=your-token-here
+
+The API key is forwarded as `Authorization: Bearer <key>` on every request to Ollama.
+
 ### Ollama Setup
 
 #### For Docker Deployment
@@ -478,6 +505,7 @@ The QA Generator can be configured through environment variables (for Docker dep
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `OLLAMA_BASE_URL` | Base URL of the Ollama API server | `http://localhost:11434` |
+| `OLLAMA_API_KEY` | API key for authenticated external Ollama instances (`cpu-external` / `gpu-external` profiles). Forwarded as `Authorization: Bearer <key>` to Ollama. Leave empty if not required. | *(disabled)* |
 | `LLM_MODEL` | Default LLM model used for Q&A generation | `qwen2.5:7b-instruct` |
 | `TEMPERATURE` | Default sampling temperature for the LLM | `0.2` |
 | `CONTEXT_WINDOW` | Maximum token window supplied to the LLM | `16384` |

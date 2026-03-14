@@ -140,6 +140,7 @@ The Hypothetical Questions Answer implements a multi-layered quality assurance s
 The QA Generator is designed for flexible deployment with configuration via environment variables:
 
 - `OLLAMA_BASE_URL`: Configures the endpoint for LLM services (default: `http://localhost:11434`)
+- `OLLAMA_API_KEY`: Optional API key for authenticated external Ollama instances. Forwarded as `Authorization: Bearer <key>` on every Ollama HTTP request. Only used with the `cpu-external` / `gpu-external` Docker profiles. Leave empty to disable.
 - `LLM_MODEL`: Overrides the default LLM model (default: `qwen2.5:7b-instruct`)
 - `TEMPERATURE`: Overrides the default sampling temperature (default: `0.2`)
 - `CONTEXT_WINDOW`: Overrides the default LLM context window (default: `16384`)
