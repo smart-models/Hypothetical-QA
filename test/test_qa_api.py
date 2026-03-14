@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hypothetical_qa_api import app
+from hypothetical_qa_api import app, build_prompt, parse_and_validate_qa
 
 # Directory for test data files
 TEST_DATA_DIR = os.path.join(os.path.dirname(__file__), "test_data")
@@ -60,6 +60,7 @@ def client():
         yield test_client
 
 
+@pytest.mark.integration
 def test_qa_generation_basic_functionality(client):
     """
     Test basic Q&A generation functionality with test_chunks.json.
@@ -136,6 +137,7 @@ def test_qa_generation_basic_functionality(client):
     print(f"Processing time: {metadata['processing_time']}s")
 
 
+@pytest.mark.integration
 def test_health_check_endpoint(client):
     """
     Test the health check endpoint functionality.
@@ -153,6 +155,7 @@ def test_health_check_endpoint(client):
     assert "ollama_url" in data
 
 
+@pytest.mark.unit
 def test_invalid_json_file_handling(client):
     """
     Test graceful handling of invalid JSON files.
@@ -197,33 +200,36 @@ def test_parameter_validation(client):
     assert response.status_code == 422  # Validation error
 
 
-def test_custom_prompt_functionality(client):
+@pytest.mark.unit
+def test_custom_instructions_functionality(client):
     """
-    Test custom prompt functionality.
+    Test custom instructions functionality.
 
-    Validates that custom prompts are properly accepted and used
+    Validates that custom instructions are properly accepted and used
     in the Q&A generation process.
     """
     test_file = os.path.join(TEST_DATA_DIR, "test_chunks.json")
 
-    custom_prompt = (
-        "Generate exactly 2 educational questions and answers from this text: {chunk}"
+    custom_instructions = (
+        "Generate exactly 2 educational questions and answers. "
+        "Focus on clarity and educational value."
     )
 
     with open(test_file, "rb") as f:
         response = client.post(
             "/process-chunks/",
             files={"file": ("test_chunks.json", f, "application/json")},
-            params={"custom_prompt": custom_prompt, "n_qa_pairs": 2},
+            params={"custom_instructions": custom_instructions, "n_qa_pairs": 2},
         )
 
     assert response.status_code == 200
     data = response.json()
 
-    # Check that custom prompt was used
+    # Check that custom instructions were used
     assert data["metadata"]["custom_prompt_used"] is True
 
 
+@pytest.mark.quality
 def test_qa_format_validation(client):
     """
     Test that generated Q&A pairs have proper format.
@@ -290,6 +296,7 @@ def test_qa_format_validation(client):
         )
 
 
+@pytest.mark.quality
 def test_quality_scoring_functionality(client):
     """
     Test that quality scoring is working correctly.
@@ -321,6 +328,7 @@ def test_quality_scoring_functionality(client):
     assert "minimal_content" in quality_issues
 
 
+@pytest.mark.unit
 def test_processing_metadata_accuracy(client):
     """
     Test that processing metadata accurately reflects the operation.
@@ -352,3 +360,180 @@ def test_processing_metadata_accuracy(client):
     assert metadata["source"] == "test_chunks.json"
     assert isinstance(metadata["processing_time"], (int, float))
     assert metadata["processing_time"] > 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("n_pairs", [1, 2, 3])
+def test_different_qa_pairs_count(client, n_pairs):
+    """
+    Test Q&A generation with different numbers of requested pairs.
+    
+    Validates that the API correctly handles various n_qa_pairs values.
+    """
+    test_file = os.path.join(TEST_DATA_DIR, "test_chunks.json")
+
+    with open(test_file, "rb") as f:
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test_chunks.json", f, "application/json")},
+            params={"n_qa_pairs": n_pairs, "max_retries": 1},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    
+    # Check that metadata reflects requested number
+    assert data["metadata"]["number_qa"] == n_pairs
+    assert len(data["chunks"]) >= n_pairs  # At least n_pairs * num_chunks
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("temperature", [0.0, 0.5, 1.0])
+def test_temperature_effects(client, temperature):
+    """
+    Test how different temperature values affect Q&A generation.
+    
+    Validates that temperature parameter is properly applied.
+    """
+    test_file = os.path.join(TEST_DATA_DIR, "test_chunks.json")
+
+    with open(test_file, "rb") as f:
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test_chunks.json", f, "application/json")},
+            params={"temperature": temperature, "n_qa_pairs": 1, "max_retries": 1},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    
+    # Check that temperature is reflected in metadata
+    assert data["metadata"]["temperature"] == temperature
+    assert len(data["chunks"]) > 0
+
+
+@pytest.mark.unit
+def test_reject_non_json_file(client):
+    """
+    Test that non-JSON files are rejected with 400.
+    """
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
+        f.write("This is plain text, not JSON.")
+        temp_path = f.name
+
+    try:
+        with open(temp_path, "rb") as f:
+            response = client.post(
+                "/process-chunks/",
+                files={"file": ("document.txt", f, "text/plain")},
+            )
+        assert response.status_code == 400
+    finally:
+        os.unlink(temp_path)
+
+
+@pytest.mark.unit
+def test_empty_chunks_handling(client):
+    """
+    Test that a file with empty chunks list is handled gracefully.
+    """
+    data = {"chunks": []}
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+        json.dump(data, f)
+        temp_path = f.name
+
+    try:
+        with open(temp_path, "rb") as f:
+            response = client.post(
+                "/process-chunks/",
+                files={"file": ("empty.json", f, "application/json")},
+            )
+        assert response.status_code == 200
+        result = response.json()
+        assert result["metadata"]["total_chunks"] == 0
+        assert len(result["chunks"]) == 0
+    finally:
+        os.unlink(temp_path)
+
+
+@pytest.mark.unit
+def test_parse_and_validate_qa_with_tags():
+    """
+    Unit test for parse_and_validate_qa with proper <Q>/<A> tags.
+
+    Tests the core parsing function directly without calling Ollama.
+    """
+    response_text = (
+        "<Q>What is Python?</Q>\n"
+        "<A>Python is a high-level programming language.</A>\n"
+        "<Q>Why is Python popular?</Q>\n"
+        "<A>Python is popular due to its readability and versatility.</A>"
+    )
+    result, metrics = parse_and_validate_qa(response_text, expected_pairs=2, chunk_id=1)
+
+    assert metrics["parsing_successful"] is True
+    assert metrics["pairs_found"] == 2
+    assert metrics["parsing_method"] == "regex_tags"
+    assert metrics["quality_score"] == 1.0
+    assert "What is Python?" in result
+    assert "Why is Python popular?" in result
+
+
+@pytest.mark.unit
+def test_parse_and_validate_qa_empty_response():
+    """
+    Unit test for parse_and_validate_qa with empty/unparseable input.
+    """
+    result, metrics = parse_and_validate_qa("", expected_pairs=2, chunk_id=1)
+
+    assert metrics["parsing_successful"] is False
+    assert metrics["pairs_found"] == 0
+    assert "no_qa_pairs_extracted" in metrics["issues"]
+
+
+@pytest.mark.unit
+def test_build_prompt_with_curly_braces():
+    """
+    Regression test: build_prompt must not crash when chunk contains { or }.
+
+    This was a bug where str.format() raised KeyError on JSON/code chunks.
+    """
+    chunk_with_braces = 'Example code: {"key": "value", "nested": {"a": 1}}'
+    # Should not raise any exception
+    prompt = build_prompt(chunk_with_braces, num_pairs=2)
+
+    assert '{"key": "value"' in prompt
+    assert "EXACTLY 2" in prompt
+
+
+@pytest.mark.performance
+def test_performance_with_small_dataset(client):
+    """
+    Test performance metrics with small dataset.
+    
+    Validates that processing time is reasonable for test data.
+    """
+    test_file = os.path.join(TEST_DATA_DIR, "test_chunks.json")
+
+    import time
+    start_time = time.time()
+    
+    with open(test_file, "rb") as f:
+        response = client.post(
+            "/process-chunks/",
+            files={"file": ("test_chunks.json", f, "application/json")},
+            params={"n_qa_pairs": 1, "max_retries": 1},
+        )
+    
+    end_time = time.time()
+    total_time = end_time - start_time
+    
+    assert response.status_code == 200
+    data = response.json()
+    
+    # Performance assertions
+    assert total_time < 30.0, f"Processing took too long: {total_time:.2f}s"
+    assert data["metadata"]["processing_time"] < 30.0
+    assert len(data["chunks"]) > 0
+
+

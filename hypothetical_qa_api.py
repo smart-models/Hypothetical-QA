@@ -6,6 +6,7 @@ import tiktoken
 import random
 import re
 from typing import List, Dict, Optional, Tuple, Any
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings
@@ -17,25 +18,60 @@ from logging.handlers import RotatingFileHandler
 from functools import lru_cache
 
 
+def parse_chunk_metadata(metadata_json: Optional[str]) -> Optional[Any]:
+    """Parse e valida il parametro chunk_metadata_json.
+    
+    Args:
+        metadata_json: Stringa JSON contenente i metadati personalizzati
+        
+    Returns:
+        Dati deserializzati se valido, None se non fornito
+        
+    Raises:
+        HTTPException: Se il JSON non è valido
+    """
+    if not metadata_json:
+        return None
+    
+    try:
+        return json.loads(metadata_json)
+    except json.JSONDecodeError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid JSON in chunk_metadata_json parameter: {str(e)}"
+        )
+
+
 # Configurazione Settings
 class Settings(BaseSettings):
-    # LLM Settings
+    # Ollama settings
     ollama_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen2.5:7b-instruct"
+
+    # Model settings
+    llm_model: str = "gemma3:4b"
     temperature: float = 0.2
-    context_window: int = 24576  # 24k context window
+    context_window: int = 16384  # 16k context window
+
+    # Ollama inference optimization settings
+    ollama_num_thread: int = 8  # CPU threads for inference
+    ollama_num_gpu: int = 99  # GPU layers (99 = all on GPU)
+    ollama_num_predict: int = 4096  # Max output tokens
+
+    # Parallel LLM settings
+    llm_max_workers: int = 2  # Concurrent LLM requests
+
+    # Retry settings
+    llm_max_retries: int = 3
+    llm_base_delay: float = 2.0
+    llm_timeout: int = 360
 
     # Default Settings
-    default_max_retries: int = 3
     n_qa_pairs: int = 3
     min_retries: int = 1
     max_retries_limit: int = 10
 
-    # Concurrency Settings
-    # Optimal number for CPU usage without blocking API
-    max_workers: int = 4
-
     class Config:
+        env_prefix = "QA_APP_"
         case_sensitive = False
         extra = "ignore"
 
@@ -71,105 +107,68 @@ def get_settings():
     return Settings()
 
 
-# Prompt template per generare QA
-QA_PROMPT_TEMPLATE = """
-Act as an expert technical content analyst with deep knowledge across multiple domains.
-Analyze the following text (delimited by lines containing only dashes and tags) carefully and generate EXACTLY {num_pairs} question-answer pairs (no more, no less) that demonstrate deep comprehension of the content.
-Make sure to count your output and verify you've created the exact number requested.
+# Default instructions for QA generation (user-customizable, no {chunk} placeholder needed)
+DEFAULT_INSTRUCTIONS = """You are an expert content analyst. Generate question-answer pairs from the provided text.
 
-QUESTION QUALITY HIERARCHY:
-- PRIORITIZE: Conceptual understanding, principles, methodologies, and key insights
-- EMPHASIZE: "Why" and "how" questions over simple "what" questions
-- FOCUS: Questions that test comprehension and application, not memorization
-- AVOID: Trivial facts, overly granular details, or single-word answers
+RULES:
+1. Derive ALL information strictly from the text. No external knowledge. No hallucinations.
+2. Adapt questions to the domain and content type of the text.
+3. Prioritize "why" and "how" questions that test understanding over simple recall.
+4. Each question must test a DISTINCT concept — no redundancy.
+5. Answers must be self-contained (2-4 sentences), accurate, and include specific details from the text.
+6. Write in the SAME LANGUAGE as the source text.
 
-QUESTION DISTRIBUTION (aim for balanced mix):
-- 40% Conceptual (principles, frameworks, theoretical understanding)
-- 30% Analytical (relationships, implications, cause-and-effect)  
-- 20% Applied (examples, case studies, practical applications)
-- 10% Factual (key definitions, important data points, essential facts)
+QUESTION MIX:
+- Conceptual: principles, frameworks, key ideas
+- Analytical: cause-effect, comparisons, implications
+- Applied: examples, techniques, practical applications
+- Factual: definitions, key data points (use sparingly)
 
-ANSWER REQUIREMENTS:
-- Provide sufficient context for standalone understanding
-- Include specific examples when available in the text
-- Aim for 2-4 sentences unless complexity requires more
-- Ensure answers are complete, accurate, and self-contained
-- Use proper grammar with articles (a, an, the) where needed
-
-CONTEXT-AWARE INSTRUCTIONS:
-Adapt your questions to the text type:
-- For NARRATIVE/LITERARY texts: Focus on plot development, character arcs, themes, symbolism, narrative techniques, conflicts, resolutions, and underlying messages
-- For SCIENTIFIC/TECHNICAL texts: Emphasize methodology, hypotheses, experimental design, findings, limitations, applications, technical terminology, and implications for the field
-- For ECONOMIC/BUSINESS texts: Target financial metrics, market trends, competitive strategies, ROI, stakeholder value, economic indicators, business models, industry disruptions, and strategic frameworks
-- For POLITICAL/POLICY texts: Address legislation details, political positions, policy impacts, constituent effects, implementation challenges, partisan perspectives, and governance implications
-- For HISTORICAL texts: Cover chronology, causation chains, historical context, key figures' roles, turning points, primary sources, historiographical debates, and long-term consequences
-- For MEDICAL/HEALTH texts: Focus on symptoms, diagnoses, treatment protocols, patient outcomes, clinical trials, side effects, epidemiological data, and healthcare implications
-- For LEGAL/REGULATORY texts: Examine precedents, statutory interpretation, compliance requirements, case law, legal reasoning, jurisdictional issues, and practical applications
-- For EDUCATIONAL/ACADEMIC texts: Target learning objectives, pedagogical approaches, theoretical frameworks, research methodologies, academic debates, and knowledge applications
-- For TECHNOLOGICAL/IT texts: Emphasize system architecture, algorithms, performance metrics, security considerations, scalability, integration challenges, and future developments
-- For ENVIRONMENTAL/CLIMATE texts: Address ecological impacts, sustainability metrics, climate data, conservation strategies, stakeholder interests, policy recommendations, and scientific consensus
-- For PHILOSOPHICAL/ETHICAL texts: Explore arguments, logical structures, ethical frameworks, thought experiments, counterarguments, practical implications, and philosophical traditions
-- For JOURNALISTIC/NEWS texts: Focus on the 5W1H, sources cited, potential biases, broader context, stakeholder reactions, fact vs. opinion, and societal impact
-- For BIOGRAPHICAL texts: Cover life events, achievements, challenges overcome, historical context, personal relationships, legacy, and character development
-- For INSTRUCTIONAL/HOW-TO texts: Target step sequences, required materials, skill prerequisites, common pitfalls, tips for success, safety considerations, and outcome expectations
-- For MARKETING/ADVERTISING texts: Analyze target audience, value propositions, persuasion techniques, brand messaging, call-to-action elements, and competitive positioning
-
-QUALITY CONTROLS - AVOID:
-- Questions about minor procedural details or trivial facts
-- Redundant questions covering the same concept
-- Questions with obvious yes/no or single-word answers
-- Grammar errors, missing articles, or incomplete sentences
-- Questions that could only be answered by someone with the exact text in front of them
-
-QUALITY STANDARDS:
-- Each question should test meaningful understanding of important concepts
-- Questions should be exam-worthy and educationally valuable
-- Prefer questions that require synthesis and analysis over recall
-- Ensure variety in question types and difficulty levels
-- Review for clarity, completeness, and educational value
+AVOID:
+- Trivial or overly specific details
+- Yes/no or single-word answers
+- Questions requiring the exact text to answer
 
 OUTPUT FORMAT:
-- Provide your response as a clean sequence of questions and answers
-- Each question must end with a question mark (?)
-- Enclose each question in <Q> and </Q> tags
-- Enclose each answer in <A> and </A> tags
-- Do not add any extra text, explanations, or apologies outside the tags
-- Use the same language as the source text
-- Review your output before submitting to ensure grammar and completeness
+Respond ONLY with <Q></Q> and <A></A> tag pairs. No other text.
 
-ENHANCED EXAMPLES:
+<Q>Why does the lean startup methodology emphasize rapid iteration over extensive planning?</Q>
+<A>The methodology prioritizes rapid iteration because it minimizes wasted resources on untested assumptions. By building small experiments, measuring real customer responses, and learning from results, teams can validate or pivot their approach before committing significant investment.</A>"""
 
-Conceptual Questions:
-<Q>What is the fundamental principle behind the Build-Measure-Learn feedback loop in lean startup methodology?</Q>
-<A>The fundamental principle is to minimize the time and resources spent building products that customers don't want by rapidly testing hypotheses through small experiments, measuring customer response, and learning from the results to inform the next iteration.</A>
+# Fixed chunk wrapper (system-managed, never exposed to user)
+CHUNK_WRAPPER = """
+IMPORTANT: Generate EXACTLY {num_pairs} question-answer pairs (no more, no less).
 
-Analytical Questions:
-<Q>How does the concept of validated learning differ from traditional business planning approaches?</Q>
-<A>Validated learning relies on empirical data from real customer interactions and behavior to test business assumptions, while traditional planning often depends on market research, forecasts, and theoretical analysis that may not reflect actual customer needs or market conditions.</A>
-
-Applied Questions:
-<Q>What specific techniques did IMVU use to test their instant messaging product assumptions with customers?</Q>
-<A>IMVU brought potential customers into their office to try the product directly, conducted numerous conversations with users, and observed that teenagers and tech early adopters were more likely to engage while mainstream users found it too unfamiliar and resisted downloading or sharing it.</A>
-
-Factual Questions:
-<Q>What are the three main engines of growth identified in the lean startup model?</Q>
-<A>The three main engines of growth are the viral engine (customers bring in new customers through word-of-mouth or product sharing), the sticky engine (focuses on customer retention and reducing churn), and the paid engine (uses advertising or sales to acquire customers profitably).</A>
-
-FINAL CHECK:
-Before submitting, verify:
-1. You have created EXACTLY {num_pairs} question-answer pairs
-2. Questions focus on important concepts rather than trivial details
-3. Answers are complete and grammatically correct
-4. You have a good mix of question types
-5. Each question tests distinct knowledge or understanding
-
-TEXT TO ANALYZE:
-------------------------------------------------------------------------------------------
 <text>
 {chunk}
 </text>
-------------------------------------------------------------------------------------------
 """
+
+def build_prompt(
+    chunk: str,
+    num_pairs: int,
+    instructions: str = None,
+    wrapper: str = None,
+) -> str:
+    """
+    Builds the final prompt for Ollama by combining instructions with chunk wrapper.
+
+    Args:
+        chunk: The text to generate Q&A from
+        num_pairs: Number of Q&A pairs to generate
+        instructions: Custom instructions (optional). If None, uses DEFAULT_INSTRUCTIONS.
+                     User does NOT need to include {chunk} - it's added automatically.
+        wrapper: Custom wrapper (optional). If None, uses CHUNK_WRAPPER.
+
+    Returns:
+        The complete formatted prompt ready for Ollama.
+    """
+    instr = instructions.strip() if instructions else DEFAULT_INSTRUCTIONS
+    prompt_wrapper = wrapper or CHUNK_WRAPPER
+    # Use replace instead of str.format() to avoid KeyError/ValueError
+    # when chunk text contains { or } characters (e.g. JSON, code snippets)
+    filled_wrapper = prompt_wrapper.replace("{num_pairs}", str(num_pairs)).replace("{chunk}", chunk)
+    return instr + filled_wrapper
 
 
 # Pydantic Models for API
@@ -180,6 +179,8 @@ class Chunk(BaseModel):
 
 
 class QAItem(BaseModel):
+    model_config = {"extra": "allow"}
+    
     text: str
     id: int
     token_count: int
@@ -199,6 +200,11 @@ class Metadata(BaseModel):
         "special_chars_only": 0,
         "no_output_generated": 0,
     }
+    llm_model: str
+    temperature: float
+    context_window: int
+    custom_prompt_used: bool = False
+    source: str
     processing_time: float
 
 
@@ -223,10 +229,9 @@ class ProcessChunksInput(BaseModel):
         description="Maximum context window size",
         gt=0,
     )
-    custom_prompt: Optional[str] = Field(
+    custom_instructions: Optional[str] = Field(
         default=None,
-        description="Custom prompt template for Q&A generation",
-        example="custom_prompt",
+        description="Custom instructions for Q&A generation (text chunk is added automatically, no need to include {chunk})",
     )
     n_qa_pairs: int = Field(
         default=_default_settings.n_qa_pairs,
@@ -235,10 +240,15 @@ class ProcessChunksInput(BaseModel):
         le=10,
     )
     max_retries: int = Field(
-        default=_default_settings.default_max_retries,
+        default=_default_settings.llm_max_retries,
         description="Maximum retry attempts for LLM failures",
         ge=1,
         le=10,
+    )
+    chunk_metadata_json: Optional[str] = Field(
+        default=None,
+        description="JSON string containing custom metadata to merge into each generated QA item",
+        example='{"source": "document.pdf", "author": "Mario Rossi", "category": "technical"}',
     )
 
 
@@ -298,7 +308,7 @@ async def lifespan(app: FastAPI):
         logger.info(
             f"Ollama server at {get_settings().ollama_base_url} is reachable. Checking for required QA models..."
         )
-        ensure_ollama_model(get_settings().llm_model, get_settings().llm_model)
+        ensure_ollama_model(get_settings().llm_model)
     else:
         # Use critical level for more visibility in logs
         logger.critical("⚠️ WARNING: OLLAMA SERVER NOT AVAILABLE ⚠️")
@@ -329,6 +339,13 @@ app = FastAPI(
 )
 
 
+# Cache tiktoken encoding at module level to avoid re-creating it on every call
+try:
+    _tiktoken_encoding = tiktoken.get_encoding("cl100k_base")
+except Exception:
+    _tiktoken_encoding = None
+
+
 # Helper functions
 def get_token_count(text: str) -> int:
     """Estimate the number of tokens in a given text.
@@ -343,12 +360,13 @@ def get_token_count(text: str) -> int:
         int: The estimated number of tokens.
 
     """
-    try:
-        encoding = tiktoken.get_encoding("cl100k_base")
-        return len(encoding.encode(text))
-    except Exception:
-        # Fallback for other models
-        return len(text.split())
+    if _tiktoken_encoding is not None:
+        try:
+            return len(_tiktoken_encoding.encode(text))
+        except Exception:
+            pass
+    # Fallback for other models
+    return len(text.split())
 
 
 def calculate_honest_quality_score(
@@ -392,7 +410,7 @@ def calculate_honest_quality_score(
 
 def check_ollama_server_reachable(
     ollama_base_url: str = None, timeout: int = 5, verbose: bool = False
-):
+) -> bool:
     """
     Check if the Ollama server is reachable before attempting any model operations.
 
@@ -441,7 +459,7 @@ def check_ollama_server_reachable(
         return False
 
 
-def check_ollama_model(model_name: str, ollama_base_url: str = None):
+def check_ollama_model(model_name: str, ollama_base_url: str = None) -> bool:
     """
     Checks if a specific Ollama model is available locally via the API.
 
@@ -496,7 +514,7 @@ def pull_ollama_model(
     model_name: str,
     ollama_base_url: str = None,
     stream: bool = False,
-):
+) -> bool:
     """
     Triggers Ollama to pull a model using the API.
 
@@ -778,26 +796,31 @@ def generate_corrective_qa(
     }
 
     # Usa sempre il prompt principale con feedback specifico
-    corrective_prompt = QA_PROMPT_TEMPLATE.format(num_pairs=1, chunk=chunk).replace(
-        "IMPORTANT: Analyze the following text carefully and generate EXACTLY {num_pairs} question-answer pairs (no more, no less)",
-        f"IMPORTANT: Analyze the following text carefully and generate EXACTLY 1 question-answer pair. "
-        f"{feedback_messages[correction_type]}",
-    )
+    # Build corrective instructions by appending feedback to the base instructions
+    corrective_instructions = DEFAULT_INSTRUCTIONS + f"\n\n{feedback_messages[correction_type]}"
+    corrective_prompt = build_prompt(chunk, num_pairs=1, instructions=corrective_instructions)
 
     headers = {"Content-Type": "application/json"}
     data = {
         "model": model,
         "prompt": corrective_prompt,
         "temperature": temperature,
-        "options": {"num_ctx": context_window},
+        "options": {
+            "num_ctx": context_window,
+            "num_thread": settings.ollama_num_thread,
+            "num_gpu": settings.ollama_num_gpu,
+            "num_predict": settings.ollama_num_predict,
+        },
         "stream": False,
     }
 
     # Retry logic con backoff esponenziale
+    timeout = settings.llm_timeout
+    base_delay = settings.llm_base_delay
     for retry_count in range(max_retries):
         try:
             response = requests.post(
-                api_url, headers=headers, data=json.dumps(data), timeout=60
+                api_url, headers=headers, data=json.dumps(data), timeout=timeout
             )
             response.raise_for_status()
             response_json = response.json()
@@ -829,7 +852,7 @@ def generate_corrective_qa(
                 return "", ""
 
             # Exponential backoff con jitter
-            delay = (2**retry_count) + random.uniform(0, 1)
+            delay = base_delay * (2**retry_count) + random.uniform(0, 1)
             time.sleep(delay)
 
         except requests.exceptions.RequestException as e:
@@ -844,7 +867,7 @@ def generate_corrective_qa(
 def generate_qa_from_chunk(
     chunk: str,
     model: str,
-    prompt: str,
+    instructions: str,
     temperature: float,
     context_window: int,
     chunk_id: int,
@@ -860,7 +883,9 @@ def generate_qa_from_chunk(
     Args:
         chunk (str): The text chunk to generate Q&A from.
         model (str): The name of the LLM model to use.
-        prompt (str): The prompt template to use for generation.
+        instructions (str): Custom instructions for QA generation.
+                            User does NOT need to include {chunk} - it's added automatically.
+                            If None, uses DEFAULT_INSTRUCTIONS.
         temperature (float): The generation temperature.
         context_window (int): The context window size for the LLM.
         chunk_id (int): The ID of the chunk being processed.
@@ -876,23 +901,28 @@ def generate_qa_from_chunk(
     """
     settings = get_settings()
     api_url = settings.ollama_api_generate_url
-    timeout = 360 # seconds
 
-    # Format the prompt with both num_pairs and the chunk text
-    formatted_prompt = prompt.format(num_pairs=num_pairs, chunk=chunk)
+    # Build the prompt using instructions + chunk wrapper
+    formatted_prompt = build_prompt(chunk, num_pairs, instructions)
 
     headers = {"Content-Type": "application/json"}
     data = {
         "model": model,
         "prompt": formatted_prompt,
         "temperature": temperature,
-        "options": {"num_ctx": context_window},
+        "options": {
+            "num_ctx": context_window,
+            "num_thread": settings.ollama_num_thread,
+            "num_gpu": settings.ollama_num_gpu,
+            "num_predict": settings.ollama_num_predict,
+        },
         "stream": False,  # We will handle the full response
     }
 
-    # Use settings for network retries
-    network_retries = max_retries or settings.default_max_retries
-    base_delay = 2  # Seconds.
+    # Retry configuration from settings
+    network_retries = max_retries or settings.llm_max_retries
+    base_delay = settings.llm_base_delay
+    timeout = settings.llm_timeout
 
     # Retry logic with explicit check for number of QA pairs
     qa_attempts = 0
@@ -934,13 +964,16 @@ def generate_qa_from_chunk(
                             return qa_result, metrics
 
                         # Adjust prompt to emphasize exact count more strongly
-                        enhanced_prompt = prompt.format(
-                            num_pairs=num_pairs, chunk=chunk
-                        ).replace(
+                        enhanced_wrapper = CHUNK_WRAPPER.replace(
                             "EXACTLY {num_pairs}",
-                            f"EXACTLY {num_pairs} (CURRENTLY YOU PRODUCED {metrics['pairs_found']}, NEED {num_pairs})",
+                            f"EXACTLY {{num_pairs}} (CURRENTLY YOU PRODUCED {metrics['pairs_found']}, NEED {{num_pairs}})",
                         )
-                        data["prompt"] = enhanced_prompt
+                        data["prompt"] = build_prompt(
+                            chunk,
+                            num_pairs,
+                            instructions,
+                            wrapper=enhanced_wrapper,
+                        )
                         qa_attempts += 1
                         break  # Break out of the network retry loop and try a new QA generation attempt
 
@@ -1066,6 +1099,13 @@ async def process_chunks(
             )
 
         content = await file.read()
+
+        # Limit file size to 50MB to prevent memory exhaustion
+        if len(content) > 50 * 1024 * 1024:
+            raise HTTPException(
+                413, "File too large. Maximum allowed size is 50MB."
+            )
+
         try:
             data = json.loads(content)
             chunks = data.get("chunks", [])
@@ -1075,9 +1115,6 @@ async def process_chunks(
                 )
         except json.JSONDecodeError:
             raise HTTPException(400, "Invalid JSON format.")
-
-        # Prepare processing parameters
-        qa_id_counter = 1
 
         settings = get_settings()
 
@@ -1089,7 +1126,7 @@ async def process_chunks(
             else settings.temperature
         )
         context_window_to_use = input_data.context_window or settings.context_window
-        custom_prompt = input_data.custom_prompt
+        custom_instructions = input_data.custom_instructions
         n_qa_pairs = input_data.n_qa_pairs
         max_retries = input_data.max_retries
 
@@ -1098,9 +1135,13 @@ async def process_chunks(
             max(max_retries, settings.min_retries), settings.max_retries_limit
         )
 
+        # Parse and validate chunk metadata
+        parsed_metadata = parse_chunk_metadata(input_data.chunk_metadata_json)
+
         logger.info(
             f"Processing with LLM: {llm_model_to_use}, Temp: {temperature_to_use}, Context: {context_window_to_use}, "
-            f"Num Pairs: {n_qa_pairs}, Max Retries: {max_retries}, Custom Prompt: {bool(custom_prompt)}"
+            f"Num Pairs: {n_qa_pairs}, Max Retries: {max_retries}, Custom Instructions: {bool(custom_instructions)}, "
+            f"Custom Metadata: {bool(parsed_metadata)}"
         )
 
         llm_model_to_use = ensure_ollama_model(
@@ -1131,15 +1172,14 @@ async def process_chunks(
 
         # Process chunks in parallel using ThreadPoolExecutor
         results = []
-        from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=settings.max_workers) as executor:
+        with ThreadPoolExecutor(max_workers=settings.llm_max_workers) as executor:
             futures = {
                 executor.submit(
                     generate_qa_from_chunk,
                     chunk=chunk.get("text", ""),
                     model=llm_model_to_use,
-                    prompt=custom_prompt or QA_PROMPT_TEMPLATE,
+                    instructions=custom_instructions if custom_instructions else None,
                     temperature=temperature_to_use,
                     context_window=context_window_to_use,
                     chunk_id=chunk.get("id", -1),
@@ -1275,14 +1315,19 @@ async def process_chunks(
                         a_token_count = get_token_count(clean_answer)
                         qa_token_count = q_token_count + a_token_count
 
-                        final_chunks.append(
-                            QAItem(
-                                text=f"{clean_question}\n{clean_answer}",
-                                id=qa_id_counter,
-                                token_count=qa_token_count,
-                                id_source=result["id"],
-                            )
-                        )
+                        # Create base QA item
+                        qa_item_data = {
+                            "text": f"{clean_question}\n{clean_answer}",
+                            "id": qa_id_counter,
+                            "token_count": qa_token_count,
+                            "id_source": result["id"],
+                        }
+                        
+                        # Merge custom metadata if provided
+                        if parsed_metadata:
+                            qa_item_data.update(parsed_metadata)
+
+                        final_chunks.append(QAItem(**qa_item_data))
                         qa_id_counter += 1
 
         total_successful_parses = sum(
@@ -1305,7 +1350,7 @@ async def process_chunks(
             llm_model=llm_model_to_use,
             temperature=temperature_to_use,
             context_window=context_window_to_use,
-            custom_prompt_used=bool(custom_prompt and custom_prompt.strip()),
+            custom_prompt_used=bool(custom_instructions and custom_instructions.strip()),
             source=file.filename,
             processing_time=round(end_time - start_time, 2),
         )
@@ -1343,6 +1388,8 @@ async def process_chunks(
 
         return ResponseModel(chunks=final_chunks, metadata=metadata)
 
+    except HTTPException:
+        raise
     except Exception as e:
         total_time = time.time() - start_time
         logger.error(

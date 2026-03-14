@@ -328,7 +328,7 @@ The QA API will connect to Ollama at `http://localhost:11434` by default. You ca
   - `file`: JSON file containing text chunks to be processed
   - `llm_model`: LLM model to use for Q&A generation (string, default: "qwen2.5:7b-instruct")
   - `temperature`: Controls randomness in LLM output (float, default: 0.2)
-  - `context_window`: Maximum context window size for LLM (integer, default: 24576)
+  - `context_window`: Maximum context window size for LLM (integer, default: 16384)
   - `custom_prompt`: Optional custom prompt template for Q&A generation (string, optional)
   - `n_qa_pairs`: Number of Q&A pairs to generate per chunk (integer, default: 3, range: 1-10)
   - `max_retries`: Maximum retry attempts for failed generations (integer, default: 3, range: 1-10)
@@ -463,7 +463,7 @@ A successful Q&A generation returns the following structure:
     },
     "llm_model": "qwen2.5:7b-instruct",
     "temperature": 0.2,
-    "context_window": 24576,
+    "context_window": 16384,
     "custom_prompt_used": false,
     "source": "document.json",
     "processing_time": 15.7
@@ -480,7 +480,7 @@ The QA Generator can be configured through environment variables (for Docker dep
 | `OLLAMA_BASE_URL` | Base URL of the Ollama API server | `http://localhost:11434` |
 | `LLM_MODEL` | Default LLM model used for Q&A generation | `qwen2.5:7b-instruct` |
 | `TEMPERATURE` | Default sampling temperature for the LLM | `0.2` |
-| `CONTEXT_WINDOW` | Maximum token window supplied to the LLM | `24576` |
+| `CONTEXT_WINDOW` | Maximum token window supplied to the LLM | `16384` |
 | `DEFAULT_MAX_RETRIES` | Default maximum retry attempts for failed generations | `3` |
 | `N_QA_PAIRS` | Default number of Q&A pairs to generate per chunk | `3` |
 | `MIN_RETRIES` | Minimum allowed retry attempts | `1` |

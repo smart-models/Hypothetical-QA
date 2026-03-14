@@ -34,30 +34,49 @@ cd "D:\Hypothetical Chunks Questions Answer"
 # Run all tests
 python -m pytest test/test_qa_api.py -v
 
+# Run tests by category
+python -m pytest test/test_qa_api.py -m unit -v          # Unit tests only
+python -m pytest test/test_qa_api.py -m integration -v    # Integration tests only
+python -m pytest test/test_qa_api.py -m quality -v       # Quality tests only
+python -m pytest test/test_qa_api.py -m performance -v    # Performance tests only
+
+# Skip slow tests
+python -m pytest test/test_qa_api.py -m "not slow" -v
+
 # Run specific test
 python -m pytest test/test_qa_api.py::test_qa_generation_basic_functionality -v
 
 # Run with coverage report
 python -m pytest test/test_qa_api.py --cov=hypothetical_qa_api --cov-report=html
+
+# Run with timeout and detailed output
+python -m pytest test/test_qa_api.py --timeout=300 -v --tb=short
 ```
 
 ## 🧪 Test Categories
 
-### Core Functionality Tests
+### Core Functionality Tests (`@pytest.mark.integration`)
 - **`test_qa_generation_basic_functionality`**: Tests basic Q&A generation workflow
 - **`test_health_check_endpoint`**: Validates API health and status endpoints
 
-### Input Validation Tests  
+### Input Validation Tests (`@pytest.mark.unit`)
 - **`test_parameter_validation`**: Tests parameter validation and error handling
 - **`test_invalid_json_file_handling`**: Tests graceful handling of malformed input files
 
-### Feature Tests
-- **`test_custom_prompt_functionality`**: Tests custom prompt support
+### Feature Tests (`@pytest.mark.unit`)
+- **`test_custom_instructions_functionality`**: Tests custom instructions support (updated from custom_prompt)
 - **`test_qa_format_validation`**: Validates Q&A content format and structure
 
-### Quality Assurance Tests
+### Quality Assurance Tests (`@pytest.mark.quality`)
 - **`test_quality_scoring_functionality`**: Tests quality assessment metrics
 - **`test_processing_metadata_accuracy`**: Validates metadata accuracy and completeness
+
+### Performance Tests (`@pytest.mark.performance`)
+- **`test_performance_with_small_dataset`**: Validates processing time benchmarks
+
+### Parametrized Tests
+- **`test_different_qa_pairs_count`**: Tests various n_qa_pairs values (1, 2, 3)
+- **`test_temperature_effects`**: Tests temperature parameter effects (0.0, 0.5, 1.0)
 
 ## 📊 Quality Benchmarks
 
@@ -72,10 +91,11 @@ The tests validate the following quality standards:
 ## 🔧 Test Configuration
 
 ### Key Test Parameters
-- **LLM Model**: `qwen2.5:7b-instruct`
-- **Temperature**: `0.1` (for consistent results)
+- **LLM Model**: `gemma3:4b` (default) or `qwen2.5:7b-instruct` (legacy)
+- **Temperature**: `0.1` (for consistent results) - parametrized tests use 0.0, 0.5, 1.0
 - **Max Retries**: `1` (for faster test execution)
-- **Q&A Pairs**: Varies by test (1-2 pairs typically)
+- **Q&A Pairs**: Varies by test (1-3 pairs, parametrized)
+- **Timeout**: 300 seconds per test (configured in pytest.ini)
 
 ### Required Metadata Fields
 The tests validate presence of these metadata fields:
@@ -83,6 +103,16 @@ The tests validate presence of these metadata fields:
 - `failed_parses`, `average_quality_score`, `quality_issues`
 - `llm_model`, `temperature`, `context_window`
 - `custom_prompt_used`, `source`, `processing_time`
+
+### Pytest Best Practices Applied
+✅ **Markers**: Tests categorized with `@pytest.mark.unit`, `@pytest.mark.integration`, `@pytest.mark.quality`, `@pytest.mark.performance`
+✅ **Parametrization**: Efficient testing of multiple values using `@pytest.mark.parametrize`
+✅ **Fixtures**: Reusable test setup with `@pytest.fixture`
+✅ **Configuration**: Centralized settings in `pytest.ini`
+✅ **Timeout Protection**: 300s timeout per test to prevent hanging
+✅ **Coverage**: HTML coverage reports available
+✅ **Strict Markers**: Enforces proper marker usage
+✅ **Descriptive Names**: Clear test function and parameter names
 
 ## 🎯 Test Data
 

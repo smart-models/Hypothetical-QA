@@ -142,7 +142,7 @@ The QA Generator is designed for flexible deployment with configuration via envi
 - `OLLAMA_BASE_URL`: Configures the endpoint for LLM services (default: `http://localhost:11434`)
 - `LLM_MODEL`: Overrides the default LLM model (default: `qwen2.5:7b-instruct`)
 - `TEMPERATURE`: Overrides the default sampling temperature (default: `0.2`)
-- `CONTEXT_WINDOW`: Overrides the default LLM context window (default: `24576`)
+- `CONTEXT_WINDOW`: Overrides the default LLM context window (default: `16384`)
 - `DEFAULT_MAX_RETRIES`: Configures the default retry behavior for failed generations (default: `3`)
 - `MIN_RETRIES`: Sets the minimum allowed retries for API requests (default: `1`)
 - `MAX_RETRIES_LIMIT`: Sets the maximum allowed retries for API requests (default: `10`)
