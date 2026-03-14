@@ -461,14 +461,14 @@ def check_ollama_server_reachable(
     # Try to connect to the root endpoint - Ollama shows "Ollama is running" on root
     try:
         # First try the root endpoint
-        response = requests.get(f"{base_url}", timeout=timeout)
+        response = requests.get(f"{base_url}", headers=_get_ollama_headers(), timeout=timeout)
         if response.status_code == 200:
             if verbose:
                 logger.info(f"Ollama server at {base_url} is reachable")
             return True
 
         # If that fails, try the /api/tags endpoint which should exist
-        response = requests.get(f"{base_url}/api/tags", timeout=timeout)
+        response = requests.get(f"{base_url}/api/tags", headers=_get_ollama_headers(), timeout=timeout)
         if response.status_code == 200:
             if verbose:
                 logger.info(f"Ollama server at {base_url} is reachable via /api/tags")
@@ -509,7 +509,7 @@ def check_ollama_model(model_name: str, ollama_base_url: str = None) -> bool:
     base_url = (ollama_base_url or settings.ollama_base_url).rstrip("/")
     api_url = f"{base_url}/api/tags"
     try:
-        response = requests.get(api_url, timeout=10)
+        response = requests.get(api_url, headers=_get_ollama_headers(), timeout=10)
         response.raise_for_status()
 
         data = response.json()
@@ -572,7 +572,7 @@ def pull_ollama_model(
 
     try:
         # Always use stream=True for requests to allow processing response in chunks
-        response = requests.post(api_url, json=payload, stream=True)
+        response = requests.post(api_url, json=payload, headers=_get_ollama_headers(), stream=True)
         response.raise_for_status()
 
         # If API stream=True, we'll get multiple status updates
@@ -833,7 +833,7 @@ def generate_corrective_qa(
     corrective_instructions = DEFAULT_INSTRUCTIONS + f"\n\n{feedback_messages[correction_type]}"
     corrective_prompt = build_prompt(chunk, num_pairs=1, instructions=corrective_instructions)
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **_get_ollama_headers()}
     data = {
         "model": model,
         "prompt": corrective_prompt,
@@ -938,7 +938,7 @@ def generate_qa_from_chunk(
     # Build the prompt using instructions + chunk wrapper
     formatted_prompt = build_prompt(chunk, num_pairs, instructions)
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **_get_ollama_headers()}
     data = {
         "model": model,
         "prompt": formatted_prompt,

@@ -797,3 +797,79 @@ class TestOllamaApiKey:
         with patch("hypothetical_qa_api.get_settings") as mock_settings:
             mock_settings.return_value.ollama_api_key = "my-secret-key"
             assert _get_ollama_headers() == {"Authorization": "Bearer my-secret-key"}
+
+    def test_check_ollama_server_reachable_sends_auth_header(self):
+        """check_ollama_server_reachable forwards Authorization header when key is set."""
+        from hypothetical_qa_api import check_ollama_server_reachable
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_base_url = "http://test:11434"
+            mock_settings.return_value.ollama_api_key = "testkey"
+            with patch("requests.get") as mock_get:
+                mock_get.return_value = Mock(status_code=200)
+                check_ollama_server_reachable()
+                _, kwargs = mock_get.call_args
+                assert kwargs.get("headers") == {"Authorization": "Bearer testkey"}
+
+    def test_check_ollama_server_reachable_no_header_when_key_empty(self):
+        """check_ollama_server_reachable sends no Authorization header when key is empty."""
+        from hypothetical_qa_api import check_ollama_server_reachable
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_base_url = "http://test:11434"
+            mock_settings.return_value.ollama_api_key = ""
+            with patch("requests.get") as mock_get:
+                mock_get.return_value = Mock(status_code=200)
+                check_ollama_server_reachable()
+                _, kwargs = mock_get.call_args
+                assert "Authorization" not in kwargs.get("headers", {})
+
+    def test_check_ollama_server_reachable_fallback_sends_auth_header(self):
+        """check_ollama_server_reachable sends auth header on fallback /api/tags call too."""
+        from hypothetical_qa_api import check_ollama_server_reachable
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            mock_settings.return_value.ollama_base_url = "http://test:11434"
+            mock_settings.return_value.ollama_api_key = "testkey"
+            with patch("requests.get") as mock_get:
+                # Force root endpoint to return non-200, triggering /api/tags fallback
+                mock_get.side_effect = [Mock(status_code=404), Mock(status_code=200)]
+                check_ollama_server_reachable()
+                _, kwargs = mock_get.call_args_list[1]
+                assert kwargs.get("headers") == {"Authorization": "Bearer testkey"}
+
+    def test_generate_qa_merges_auth_header(self):
+        """generate_qa_from_chunk merges Authorization header into requests.post when key is set."""
+        from hypothetical_qa_api import generate_qa_from_chunk
+        from unittest.mock import Mock, patch
+
+        with patch("hypothetical_qa_api.get_settings") as mock_settings:
+            s = mock_settings.return_value
+            s.ollama_api_key = "testkey"
+            s.ollama_api_generate_url = "http://test:11434/api/generate"
+            s.ollama_num_thread = 8
+            s.ollama_num_gpu = 99
+            s.ollama_num_predict = 512
+            s.llm_max_retries = 1
+            s.llm_base_delay = 1.0
+            s.llm_timeout = 10
+            with patch("requests.post") as mock_post:
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.json.return_value = {
+                    "response": "<Q>What is this?</Q><A>A test answer.</A>"
+                }
+                mock_post.return_value = mock_response
+
+                generate_qa_from_chunk(
+                    "test chunk", "gemma3:4b", None, 0.1, 16384, 1,
+                    num_pairs=1, max_retries=1
+                )
+
+                _, kwargs = mock_post.call_args
+                headers = kwargs.get("headers", {})
+                assert headers.get("Authorization") == "Bearer testkey"
+                assert headers.get("Content-Type") == "application/json"
