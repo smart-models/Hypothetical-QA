@@ -82,7 +82,7 @@ Uses `ThreadPoolExecutor` (configurable via `llm_max_workers`) to process chunks
 - `Chunk`: input chunk (`text`, `id`, `token_count`)
 - `QAItem`: output Q&A item (same fields + `id_source` linking back to source chunk)
 - `Metadata`: processing stats (quality scores, timing, model config, failure counts)
-- `ProcessChunksRequest`: groups all `/process-chunks/` request parameters
+- `ProcessChunksInput`: groups all `/process-chunks/` request parameters
 
 ## Test structure
 

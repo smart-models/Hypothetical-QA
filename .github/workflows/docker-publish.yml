@@ -198,12 +198,12 @@ jobs:
 
             ### Run with GPU (recommended)
             ```bash
-            docker run --gpus all -p 8000:8000 ${{ needs.build-and-push.outputs.image-name }}:${{ needs.build-and-push.outputs.version }}
+            docker run --gpus all -p 8003:8000 ${{ needs.build-and-push.outputs.image-name }}:${{ needs.build-and-push.outputs.version }}
             ```
 
             ### Run on CPU (fallback)
             ```bash
-            docker run -p 8000:8000 ${{ needs.build-and-push.outputs.image-name }}:${{ needs.build-and-push.outputs.version }}
+            docker run -p 8003:8000 ${{ needs.build-and-push.outputs.image-name }}:${{ needs.build-and-push.outputs.version }}
             ```
 
             ### Docker Compose
@@ -225,7 +225,7 @@ jobs:
 
             ### Verify installation
             ```bash
-            curl http://localhost:8000/
+            curl http://localhost:8003/
             ```
 
             For more information, see the [README](https://github.com/${{ github.repository }}/blob/main/README.md).

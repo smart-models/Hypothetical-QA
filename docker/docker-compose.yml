@@ -43,7 +43,7 @@ services:
     profiles:
       - cpu
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_PORT:-8003}:8000"
     environment:
       - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-cpu:11434}
     depends_on:
@@ -58,7 +58,7 @@ services:
     profiles:
       - cpu-external
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_PORT:-8003}:8000"
     environment:
       - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://OLLAMA_BASE_URL_NOT_SET_IN_DOCKER_ENV}
       - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
@@ -71,7 +71,7 @@ services:
     profiles:
       - gpu
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_PORT:-8003}:8000"
     environment:
       - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama-gpu:11434}
     deploy:
@@ -93,7 +93,7 @@ services:
     profiles:
       - gpu-external
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_PORT:-8003}:8000"
     environment:
       - QA_APP_OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://OLLAMA_BASE_URL_NOT_SET_IN_DOCKER_ENV}
       - QA_APP_OLLAMA_API_KEY=${OLLAMA_API_KEY:-}

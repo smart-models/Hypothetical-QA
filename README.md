@@ -17,7 +17,7 @@ The system is designed for scalable deployment in RAG pipelines, vector database
 ## Key Features
 
 - **Hypothetical Q&A Generation**: Creates contextually relevant questions with comprehensive answers from text chunks for RAG systems
-- **Content-Aware Processing**: Specialized prompts that adapt to different content types (scientific, technical, narrative, business, etc.)
+- **Content-Aware Processing**: The LLM automatically adapts question style and complexity to the domain and content type of each text chunk (scientific, technical, narrative, business, etc.)
 - **LLM Integration**: Seamless integration with Ollama for local LLM deployment and model flexibility
 - **Quality Control System**: Advanced parsing, validation, and quality scoring for generated content
 - **Parallel Processing**: Concurrent chunk processing with configurable worker pools for optimal performance
@@ -27,7 +27,7 @@ The system is designed for scalable deployment in RAG pipelines, vector database
 - **External Ollama Support**: Connect to any existing Ollama instance with optional API key forwarding (`cpu-external` / `gpu-external` profiles)
 - **Comprehensive Testing**: Full test suite with pytest integration for reliability assurance
 - **Flexible Configuration**: Extensive parameter control for model selection, generation settings, and processing options
-- **Retry Mechanisms**: Robust error handling with configurable retry logic for network and generation failures
+- **Two-Level Retry System**: Independent retry loops for network/connection failures (`QA_APP_LLM_MAX_RETRIES`) and for wrong Q&A pair counts (`max_retries` API parameter), providing robust error handling at both levels
 - **Detailed Metadata**: Comprehensive processing statistics, quality metrics, and performance analytics
 - **Custom Prompt Support**: Ability to supply custom instructions for specialized RAG use cases
 
@@ -72,16 +72,16 @@ The Hypothetical Questions Answer implements a sophisticated multi-stage pipelin
 4. **Parallel Generation**: Multiple chunks are processed concurrently using configurable worker pools for optimal throughput
 5. **Q&A Extraction**: Generated content is parsed using sophisticated regex patterns to extract clean question-answer pairs
 6. **Quality Validation**: Each Q&A pair undergoes comprehensive quality checks including completeness, relevance, and retrieval effectiveness
-7. **Retry Logic**: Failed generations are automatically retried with exponential backoff for robust error handling
+7. **Retry Logic**: Two independent retry loops handle failures — one retries the LLM call when the wrong number of Q&A pairs is produced (`max_retries` API parameter), another retries on network/connection errors with exponential backoff (`QA_APP_LLM_MAX_RETRIES`)
 8. **Metadata Collection**: Detailed statistics are collected including processing times, quality scores, and generation success rates
 9. **Response Assembly**: All Q&A pairs are combined with comprehensive metadata for client consumption
 
 ### Intelligent Content Analysis
 
-The Hypothetical Questions Answer system employs advanced content understanding mechanisms:
+The following is an **illustrative pseudocode** sketch of the processing flow. The functions `analyze_content_type()` and `get_specialized_prompt()` do not exist as separate functions in the codebase — content adaptation happens implicitly through the LLM responding to rule #2 of the default instructions ("Adapt questions to the domain and content type of the text").
 
 ```python
-# Conceptual representation of the QA generation process
+# Illustrative pseudocode — not actual source code
 def qa_generation_process(chunks):
     processed_chunks = []
     
@@ -156,7 +156,7 @@ The Hypothetical Questions Answer creates high-quality synthetic data for RAG sy
 
 - **Contextual Relevance**: Questions are generated based on actual content meaning, not just keyword matching
 - **RAG Optimization**: Prompts are designed to generate retrieval-friendly questions with comprehensive answers
-- **Content Type Awareness**: Different prompting strategies for narrative, scientific, technical, and other content types
+- **Content Type Awareness**: The LLM adapts question style to narrative, scientific, technical, and other content types based on prompt instructions
 - **Semantic Focus**: Emphasizes understanding and analysis to improve retrieval performance
 - **Quality Assurance**: Multi-layered validation ensures retrieval effectiveness
 
@@ -232,14 +232,74 @@ cd Hypothetical-QA
 
 3. Run the FastAPI server:
    ```bash
-   uvicorn hypothetical_qa_api:app --reload --host 0.0.0.0 --port 8000
+   uvicorn hypothetical_qa_api:app --reload --port 8003
    ```
 
-4. The API will be available at `http://localhost:8000`.
+4. The API will be available at `http://localhost:8003`.
    
-   Access the API documentation and interactive testing interface at `http://localhost:8000/docs`.
+   Access the API documentation and interactive testing interface at `http://localhost:8003/docs`.
 
 ### Docker Deployment (Recommended)
+
+#### Option A: Pre-built Image from GitHub Container Registry
+
+The easiest way to deploy is using our pre-built Docker images published to GitHub Container Registry.
+
+**Pull the latest image:**
+```bash
+docker pull ghcr.io/smart-models/hypothetical-qa:latest
+```
+
+**Run with GPU acceleration (recommended, requires NVIDIA GPU + drivers):**
+```bash
+docker run -d \
+  --name hypothetical-qa \
+  --gpus all \
+  -p 8003:8000 \
+  -v $(pwd)/logs:/app/logs \
+  ghcr.io/smart-models/hypothetical-qa:latest
+```
+
+**Windows PowerShell:**
+```powershell
+docker run -d `
+  --name hypothetical-qa `
+  --gpus all `
+  -p 8003:8000 `
+  -v ${PWD}/logs:/app/logs `
+  ghcr.io/smart-models/hypothetical-qa:latest
+```
+
+**Run on CPU only (fallback for systems without GPU):**
+```bash
+docker run -d \
+  --name hypothetical-qa \
+  -p 8003:8000 \
+  -v $(pwd)/logs:/app/logs \
+  ghcr.io/smart-models/hypothetical-qa:latest
+```
+
+**Use a specific version (recommended for production):**
+```bash
+# Replace v1.0.0 with your desired version
+docker pull ghcr.io/smart-models/hypothetical-qa:v1.0.0
+docker run -d --gpus all -p 8003:8000 \
+  -v $(pwd)/logs:/app/logs \
+  ghcr.io/smart-models/hypothetical-qa:v1.0.0
+```
+
+**Verify the service is running:**
+```bash
+curl http://localhost:8003/
+```
+
+**Stop and remove the container:**
+```bash
+docker stop hypothetical-qa
+docker rm hypothetical-qa
+```
+
+#### Option B: Build from Source with Docker Compose
 
 1. Create required directories for persistent storage:
    ```bash
@@ -280,7 +340,7 @@ cd Hypothetical-QA
    docker compose --profile gpu-external down
    ```
 
-3. The API will be available at `http://localhost:8000`.
+3. The API will be available at `http://localhost:8003`.
 
 ### Using an external Ollama instance
 
@@ -359,6 +419,8 @@ The QA API will connect to Ollama at `http://localhost:11434` by default. You ca
 
   **Authentication:** When `API_TOKEN` is set, requests must include `Authorization: Bearer <token>`. Omitting or supplying a wrong token returns HTTP 403. Authentication is disabled when `API_TOKEN` is empty.
 
+  **File size limit:** Maximum upload size is 50 MB. Larger files are rejected with HTTP 413.
+
   **Parameters:**
   - `file`: JSON file containing text chunks to be processed
   - `llm_model`: LLM model to use for Q&A generation (string, default: `"gemma3:4b"`)
@@ -366,7 +428,8 @@ The QA API will connect to Ollama at `http://localhost:11434` by default. You ca
   - `context_window`: Maximum context window size for LLM (integer, default: 16384)
   - `custom_instructions`: Optional custom instructions for Q&A generation; the text chunk is appended automatically (string, optional)
   - `n_qa_pairs`: Number of Q&A pairs to generate per chunk (integer, default: 3, range: 1-10)
-  - `max_retries`: Maximum retry attempts for failed generations (integer, default: 3, range: 1-10)
+  - `max_retries`: Maximum retry attempts for wrong Q&A pair counts (integer, default: 3, range: 1-10; the actual floor/ceiling can be overridden server-side via `QA_APP_MIN_RETRIES` / `QA_APP_MAX_RETRIES_LIMIT`)
+  - `chunk_metadata_json`: JSON string containing custom metadata to merge into each generated QA item (string, optional)
   
   **Expected JSON Input Format:**
   ```json
@@ -391,20 +454,22 @@ The QA API will connect to Ollama at `http://localhost:11434` by default. You ca
 
 ### Example API Call
 
+**Note:** All parameters (except `file`) are passed as **query string parameters**, not as a JSON body.
+
 **Using cURL:**
 ```bash
 # Basic usage
-curl -X POST "http://localhost:8000/process-chunks/" \
+curl -X POST "http://localhost:8003/process-chunks/" \
   -F "file=@document.json" \
   -H "accept: application/json"
 
 # With custom parameters
-curl -X POST "http://localhost:8000/process-chunks/?llm_model=gemma3:4b&temperature=0.3&n_qa_pairs=5" \
+curl -X POST "http://localhost:8003/process-chunks/?llm_model=gemma3:4b&temperature=0.3&n_qa_pairs=5" \
   -F "file=@document.json" \
   -H "accept: application/json"
 
 # With API token authentication
-curl -X POST "http://localhost:8000/process-chunks/" \
+curl -X POST "http://localhost:8003/process-chunks/" \
   -F "file=@document.json" \
   -H "accept: application/json" \
   -H "Authorization: Bearer your-token-here"
@@ -416,7 +481,7 @@ import requests
 import json
 
 # API endpoint
-api_url = 'http://localhost:8000/process-chunks/'
+api_url = 'http://localhost:8003/process-chunks/'
 file_path = 'document.json'
 
 # Prepare the document
@@ -477,13 +542,13 @@ A successful Q&A generation returns the following structure:
 {
   "chunks": [
     {
-      "text": "Q: What is machine learning?\nA: Machine learning is a subset of artificial intelligence that enables computers to learn and improve from experience without being explicitly programmed, allowing systems to automatically improve their performance on a specific task through data analysis.",
+      "text": "What is machine learning?\nMachine learning is a subset of artificial intelligence that enables computers to learn and improve from experience without being explicitly programmed, allowing systems to automatically improve their performance on a specific task through data analysis.",
       "id": 1,
       "token_count": 45,
       "id_source": 1
     },
     {
-      "text": "Q: How does deep learning differ from traditional machine learning?\nA: Deep learning uses neural networks with multiple layers to model and understand complex patterns in data, enabling automatic feature extraction and representation learning, whereas traditional machine learning often requires manual feature engineering.",
+      "text": "How does deep learning differ from traditional machine learning?\nDeep learning uses neural networks with multiple layers to model and understand complex patterns in data, enabling automatic feature extraction and representation learning, whereas traditional machine learning often requires manual feature engineering.",
       "id": 2,
       "token_count": 52,
       "id_source": 2
@@ -506,7 +571,7 @@ A successful Q&A generation returns the following structure:
     "temperature": 0.2,
     "context_window": 16384,
     "custom_prompt_used": false,
-    "source": "document.json",
+    "source": "document.json",  // reflects the uploaded file's name
     "processing_time": 15.7
   }
 }
@@ -532,7 +597,8 @@ The QA Generator can be configured through environment variables (for Docker dep
 | `QA_APP_OLLAMA_NUM_THREAD` | CPU threads used by Ollama for inference | `8` |
 | `QA_APP_OLLAMA_NUM_GPU` | GPU layers offloaded to the GPU (99 = all) | `99` |
 | `QA_APP_OLLAMA_NUM_PREDICT` | Max output tokens per LLM generation | `4096` |
-| `LOG_LEVEL` | Logging verbosity level | `INFO` |
+| `QA_APP_MIN_RETRIES` | Minimum allowed value for the `max_retries` API parameter (floor clamp) | `1` |
+| `QA_APP_MAX_RETRIES_LIMIT` | Maximum allowed value for the `max_retries` API parameter (ceiling clamp) | `10` |
 
 ## Custom Prompt Templates
 
@@ -581,7 +647,7 @@ IMPORTANT: Generate EXACTLY {num_pairs} question-answer pairs (no more, no less)
 
 ### Using Custom Instructions
 
-Pass your instructions as the `custom_instructions` parameter. The system automatically appends the text chunk to be processed — you do not need to include a `{chunk}` placeholder. The `{num_pairs}` placeholder is still supported if you want to reference the requested number of Q&A pairs in your instructions.
+Pass your instructions as the `custom_instructions` parameter. The system automatically appends the text chunk to be processed — you do not need to include a `{chunk}` placeholder.
 
 ## Testing
 
